@@ -29,6 +29,15 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/doujiaozh/RISC-V-Emu.git emu
           make -C emu
+      - name: verify emulator in both execution modes
+        env:
+          PATH: ${{ github.workspace }}/tools/bin:${{ env.PATH }}
+        run: |
+          python3 emu/tests/build.py
+          python3 emu/tests/run_tests.py
+          emu/build/rv32emu --jit emu/tests/bin/full.bin
+          emu/build/rv32emu --jit emu/tests/bin/timer.bin
+          emu/build/rv32emu --jit emu/tests/bin/a_ext.bin
       - name: run tests
         env:
           ZLANG_RISCV_BIN: ${{ github.workspace }}/tools/bin
