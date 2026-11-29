@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: fetch riscv toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-riscv64-unknown-elf
+      - name: expose riscv tools
+        run: |
+          mkdir -p tools/bin
+          for tool in as ld objcopy; do
+            ln -sf "$(command -v "riscv64-unknown-elf-$tool")" "tools/bin/riscv32-unknown-elf-$tool"
+          done
+      - name: build emulator
+        run: |
+          git clone --depth 1 https://github.com/doujiaozh/RISC-V-Emu.git emu
+          make -C emu
+      - name: run tests
+        env:
+          ZLANG_RISCV_BIN: ${{ github.workspace }}/tools/bin
+          ZLANG_EMULATOR: ${{ github.workspace }}/emu/build/rv32emu
+        run: python test_zlang.py -v

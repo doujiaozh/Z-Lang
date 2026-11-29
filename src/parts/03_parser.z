@@ -1,0 +1,292 @@
+int node_new(int kind) {
+    int i;
+    if (nn >= MAX_NODE) {
+        die("too many syntax nodes");
+    }
+    i = nn;
+    nk[i] = kind;
+    na[i] = 0 - 1;
+    nb[i] = 0 - 1;
+    nc[i] = 0 - 1;
+    nd[i] = 0 - 1;
+    ne[i] = 0 - 1;
+    nf[i] = 0 - 1;
+    nn = nn + 1;
+    return i;
+}
+
+int cur_op(int v) {
+    if (tk[cp] == TK_OP) {
+        if (tval[cp] == v) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int cur_kw(int v) {
+    if (tk[cp] == TK_KW) {
+        if (tval[cp] == v) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int at_type() {
+    if (cur_kw(KW_INT)) {
+        return 1;
+    }
+    return cur_kw(KW_BYTE);
+}
+
+int need_op(int v) {
+    if (!cur_op(v)) {
+        fatal_tok("expected a different token");
+    }
+    cp = cp + 1;
+    return 0;
+}
+
+int need_id() {
+    int t;
+    if (tk[cp] != TK_ID) {
+        fatal_tok("expected an identifier");
+    }
+    t = cp;
+    cp = cp + 1;
+    return t;
+}
+
+int take_type() {
+    if (cur_kw(KW_BYTE)) {
+        cp = cp + 1;
+        return 1;
+    }
+    if (cur_kw(KW_INT)) {
+        cp = cp + 1;
+        return 0;
+    }
+    fatal("expected a type");
+    return 0;
+}
+
+int is_builtin(int t) {
+    int n;
+    n = tln[t];
+    if (n == 2) {
+        if (same(tst[t], "if", 2)) {
+            return 1;
+        }
+    }
+    if (n == 3) {
+        if (same(tst[t], "int", 3)) {
+            return 1;
+        }
+    }
+    if (n == 4) {
+        if (same(tst[t], "byte", 4)) {
+            return 1;
+        }
+        if (same(tst[t], "else", 4)) {
+            return 1;
+        }
+        if (same(tst[t], "getc", 4)) {
+            return 1;
+        }
+        if (same(tst[t], "exit", 4)) {
+            return 1;
+        }
+    }
+    if (n == 5) {
+        if (same(tst[t], "while", 5)) {
+            return 1;
+        }
+        if (same(tst[t], "break", 5)) {
+            return 1;
+        }
+        if (same(tst[t], "print", 5)) {
+            return 1;
+        }
+        if (same(tst[t], "putc", 5)) {
+            return 1;
+        }
+    }
+    if (n == 6) {
+        if (same(tst[t], "return", 6)) {
+            return 1;
+        }
+    }
+    if (n == 8) {
+        if (same(tst[t], "continue", 8)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int parse_num() {
+    int neg;
+    int v;
+    neg = 0;
+    if (cur_op(OP_MINUS)) {
+        cp = cp + 1;
+        neg = 1;
+    }
+    if (tk[cp] == TK_NUM) {
+        v = tval[cp];
+        cp = cp + 1;
+    } else if (tk[cp] == TK_CHR) {
+        v = tval[cp];
+        cp = cp + 1;
+    } else {
+        fatal("expected a constant initializer");
+        v = 0;
+    }
+    if (neg) {
+        return 0 - v;
+    }
+    return v;
+}
+
+int parse_global(int is_byte, int name) {
+    int g;
+    int count;
+    int init;
+    count = 0;
+    init = 0;
+    if (cur_op(OP_LK)) {
+        cp = cp + 1;
+        if (tk[cp] != TK_NUM) {
+            fatal("expected an array size");
+        }
+        count = tval[cp];
+        cp = cp + 1;
+        need_op(OP_RK);
+    } else {
+        if (cur_op(OP_ASN)) {
+            cp = cp + 1;
+            init = parse_num();
+        }
+    }
+    need_op(OP_SEMI);
+    g = node_new(N_DECL);
+    na[g] = name;
+    nb[g] = is_byte;
+    nc[g] = count;
+    nd[g] = init;
+    return g;
+}
+
+int parse_params() {
+    int first;
+    int last;
+    int p;
+    int ty;
+    int nm;
+    first = 0 - 1;
+    last = 0 - 1;
+    if (cur_op(OP_RP)) {
+        return 0 - 1;
+    }
+    while (1) {
+        ty = take_type();
+        nm = need_id();
+        p = node_new(N_PARAM);
+        na[p] = nm;
+        nb[p] = ty;
+        if (first < 0) {
+            first = p;
+        } else {
+            nf[last] = p;
+        }
+        last = p;
+        if (!cur_op(OP_COMMA)) {
+            break;
+        }
+        cp = cp + 1;
+    }
+    return first;
+}
+
+int parse_function(int is_byte, int name) {
+    int f;
+    int params;
+    int body;
+    need_op(OP_LP);
+    params = parse_params();
+    need_op(OP_RP);
+    body = parse_block();
+    f = node_new(N_FUNC);
+    na[f] = name;
+    nb[f] = is_byte;
+    nc[f] = params;
+    nd[f] = body;
+    return f;
+}
+
+int parse_program() {
+    int prog;
+    int first_g;
+    int last_g;
+    int first_f;
+    int last_f;
+    int item;
+    int ty;
+    int nm;
+    prog = node_new(N_PROG);
+    first_g = 0 - 1;
+    last_g = 0 - 1;
+    first_f = 0 - 1;
+    last_f = 0 - 1;
+    while (tk[cp] != TK_EOF) {
+        ty = take_type();
+        nm = need_id();
+        if (cur_op(OP_LP)) {
+            item = parse_function(ty, nm);
+            if (first_f < 0) {
+                first_f = item;
+            } else {
+                nf[last_f] = item;
+            }
+            last_f = item;
+        } else {
+            item = parse_global(ty, nm);
+            if (first_g < 0) {
+                first_g = item;
+            } else {
+                nf[last_g] = item;
+            }
+            last_g = item;
+        }
+    }
+    na[prog] = first_g;
+    nb[prog] = first_f;
+    return prog;
+}
+
+int parse_block() {
+    int b;
+    int first;
+    int last;
+    int s;
+    need_op(OP_LB);
+    first = 0 - 1;
+    last = 0 - 1;
+    while (!cur_op(OP_RB)) {
+        if (tk[cp] == TK_EOF) {
+            fatal("unterminated block");
+        }
+        s = parse_stmt();
+        if (first < 0) {
+            first = s;
+        } else {
+            nf[last] = s;
+        }
+        last = s;
+    }
+    cp = cp + 1;
+    b = node_new(N_BLOCK);
+    na[b] = first;
+    return b;
+}

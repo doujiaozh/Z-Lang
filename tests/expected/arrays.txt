@@ -1,0 +1,4 @@
+sum=84
+abcde
+byte=99
+abZde

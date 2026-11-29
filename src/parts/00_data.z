@@ -1,0 +1,280 @@
+int MAX_SRC = 62000;
+
+int MAX_OUT = 60000;
+
+int MAX_TOK = 42000;
+
+int MAX_NODE = 26000;
+
+int MAX_GLOBAL = 220;
+
+int MAX_FUNC = 160;
+
+int MAX_SYM = 400;
+
+int MAX_STR = 400;
+
+int MAX_BLK = 40;
+
+int LOCSLOTS = 180;
+
+int FRAME = 1024;
+
+int TK_EOF = 0;
+
+int TK_NUM = 1;
+
+int TK_ID = 2;
+
+int TK_KW = 3;
+
+int TK_STR = 4;
+
+int TK_CHR = 5;
+
+int TK_OP = 6;
+
+int KW_INT = 1;
+
+int KW_BYTE = 2;
+
+int KW_IF = 3;
+
+int KW_ELSE = 4;
+
+int KW_WHILE = 5;
+
+int KW_RETURN = 6;
+
+int KW_BREAK = 7;
+
+int KW_CONTINUE = 8;
+
+int KW_PRINT = 9;
+
+int KW_PUTC = 10;
+
+int KW_GETC = 11;
+
+int KW_EXIT = 12;
+
+int OP_ASN = 1;
+
+int OP_LP = 2;
+
+int OP_RP = 3;
+
+int OP_LB = 4;
+
+int OP_RB = 5;
+
+int OP_LK = 6;
+
+int OP_RK = 7;
+
+int OP_SEMI = 8;
+
+int OP_COMMA = 9;
+
+int OP_PLUS = 10;
+
+int OP_MINUS = 11;
+
+int OP_STAR = 12;
+
+int OP_SLASH = 13;
+
+int OP_PCT = 14;
+
+int OP_BANG = 15;
+
+int OP_LT = 16;
+
+int OP_LE = 17;
+
+int OP_GT = 18;
+
+int OP_GE = 19;
+
+int OP_EQ = 20;
+
+int OP_NE = 21;
+
+int OP_AND = 22;
+
+int OP_OR = 23;
+
+int N_BLOCK = 1;
+
+int N_DECL = 2;
+
+int N_IF = 3;
+
+int N_WHILE = 4;
+
+int N_RETURN = 5;
+
+int N_BREAK = 6;
+
+int N_CONTINUE = 7;
+
+int N_EXPR = 8;
+
+int N_ASSIGN = 9;
+
+int N_NUM = 10;
+
+int N_STR = 11;
+
+int N_IDENT = 12;
+
+int N_INDEX = 13;
+
+int N_CALL = 14;
+
+int N_PRINT = 15;
+
+int N_PUTC = 16;
+
+int N_GETC = 17;
+
+int N_EXIT = 18;
+
+int N_UNARY = 19;
+
+int N_BINARY = 20;
+
+int N_PROG = 21;
+
+int N_FUNC = 22;
+
+int N_PARAM = 23;
+
+int S_GLOBAL = 1;
+
+int S_PARAM = 2;
+
+int S_LOCAL = 3;
+
+byte src[62000];
+
+int srcn;
+
+byte obuf[60000];
+
+int outn;
+
+int tk[42000];
+
+int tval[42000];
+
+int tst[42000];
+
+int tln[42000];
+
+int tli[42000];
+
+int tco[42000];
+
+int ntok;
+
+int cp;
+
+int spos;
+
+int nk[26000];
+
+int na[26000];
+
+int nb[26000];
+
+int nc[26000];
+
+int nd[26000];
+
+int ne[26000];
+
+int nf[26000];
+
+int nn;
+
+int gn[220];
+
+int gl[220];
+
+int gby[220];
+
+int gne[220];
+
+int gin[220];
+
+int nglob;
+
+int fno[160];
+
+int fby[160];
+
+int fbd[160];
+
+int fpr[160];
+
+int fpn[160];
+
+int nfun;
+
+int snm[400];
+
+int skd[400];
+
+int ssl[400];
+
+int sby[400];
+
+int nsym;
+
+int sbl[40];
+
+int nbl;
+
+int nslot;
+
+int strt[400];
+
+int nstr;
+
+int nlab;
+
+int lnt[2000];
+
+int brk[40];
+
+int conn[40];
+
+int nloop;
+
+int lin;
+
+int col;
+
+int cfun;
+
+int gst;
+
+int gid;
+
+int gkd;
+
+int gsz;
+
+int q1;
+
+int q2;
+
+int q3;
+
+int q4;
+
+int digits[16];
+
+
+

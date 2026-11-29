@@ -1,0 +1,388 @@
+int peekc() {
+    if (spos >= srcn) {
+        return 0;
+    }
+    return src[spos];
+}
+
+int takec() {
+    int c;
+    if (spos >= srcn) {
+        return 0;
+    }
+    c = src[spos];
+    spos = spos + 1;
+    if (c == 10) {
+        lin = lin + 1;
+        col = 1;
+    } else {
+        col = col + 1;
+    }
+    return c;
+}
+
+int same(int p, byte s, int n) {
+    int i;
+    i = 0;
+    while (i < n) {
+        if (src[p + i] != s[i]) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    if (s[n] != 0) {
+        return 0;
+    }
+    return 1;
+}
+
+int tokadd(int kind, int value, int start, int len) {
+    if (ntok >= MAX_TOK) {
+        die("too many tokens");
+    }
+    tk[ntok] = kind;
+    tval[ntok] = value;
+    tst[ntok] = start;
+    tln[ntok] = len;
+    tli[ntok] = lin;
+    tco[ntok] = col;
+    ntok = ntok + 1;
+    return ntok - 1;
+}
+
+int kwlook(int p, int n) {
+    if (n == 2) {
+        if (same(p, "if", 2)) {
+            return KW_IF;
+        }
+    }
+    if (n == 3) {
+        if (same(p, "int", 3)) {
+            return KW_INT;
+        }
+    }
+    if (n == 4) {
+        if (same(p, "byte", 4)) {
+            return KW_BYTE;
+        }
+        if (same(p, "else", 4)) {
+            return KW_ELSE;
+        }
+        if (same(p, "getc", 4)) {
+            return KW_GETC;
+        }
+        if (same(p, "exit", 4)) {
+            return KW_EXIT;
+        }
+    }
+    if (n == 5) {
+        if (same(p, "while", 5)) {
+            return KW_WHILE;
+        }
+        if (same(p, "break", 5)) {
+            return KW_BREAK;
+        }
+        if (same(p, "print", 5)) {
+            return KW_PRINT;
+        }
+        if (same(p, "putc", 5)) {
+            return KW_PUTC;
+        }
+    }
+    if (n == 6) {
+        if (same(p, "return", 6)) {
+            return KW_RETURN;
+        }
+    }
+    if (n == 8) {
+        if (same(p, "continue", 8)) {
+            return KW_CONTINUE;
+        }
+    }
+    return 0;
+}
+
+int scan_string() {
+    int start;
+    int inner;
+    int c;
+    takec();
+    start = spos;
+    inner = 0;
+    while (1) {
+        if (spos >= srcn) {
+            die("unterminated string");
+        }
+        c = peekc();
+        if (c == 10) {
+            die("newline inside string");
+        }
+        if (c == 34) {
+            takec();
+            break;
+        }
+        if (c == 92) {
+            takec();
+            if (spos >= srcn) {
+                die("unterminated escape");
+            }
+            takec();
+            inner = inner + 2;
+        } else {
+            takec();
+            inner = inner + 1;
+        }
+    }
+    tokadd(TK_STR, 0, start, inner);
+    return 0;
+}
+
+int esc_val(int c) {
+    if (c == 110) {
+        return 10;
+    }
+    if (c == 116) {
+        return 9;
+    }
+    if (c == 114) {
+        return 13;
+    }
+    if (c == 48) {
+        return 0;
+    }
+    if (c == 92) {
+        return 92;
+    }
+    if (c == 39) {
+        return 39;
+    }
+    if (c == 34) {
+        return 34;
+    }
+    if (c == 97) {
+        return 7;
+    }
+    if (c == 98) {
+        return 8;
+    }
+    if (c == 102) {
+        return 12;
+    }
+    if (c == 118) {
+        return 11;
+    }
+    return 0 - 1;
+}
+
+int scan_char() {
+    int c;
+    int value;
+    takec();
+    if (spos >= srcn) {
+        die("unterminated character");
+    }
+    c = peekc();
+    if (c == 92) {
+        takec();
+        c = takec();
+        value = esc_val(c);
+        if (value < 0) {
+            die("unknown escape");
+        }
+    } else {
+        value = takec();
+    }
+    if (spos >= srcn) {
+        die("unterminated character");
+    }
+    if (peekc() != 39) {
+        die("unterminated character");
+    }
+    takec();
+    tokadd(TK_CHR, value, 0, 0);
+    return 0;
+}
+
+int scan_number() {
+    int value;
+    int start;
+    value = 0;
+    start = spos;
+    while (is_digit(peekc())) {
+        value = value * 10 + takec() - 48;
+    }
+    tokadd(TK_NUM, value, start, spos - start);
+    return 0;
+}
+
+int scan_ident() {
+    int start;
+    int kw;
+    start = spos;
+    while (is_alnum(peekc())) {
+        takec();
+    }
+    kw = kwlook(start, spos - start);
+    if (kw != 0) {
+        tokadd(TK_KW, kw, start, spos - start);
+    } else {
+        tokadd(TK_ID, 0, start, spos - start);
+    }
+    return 0;
+}
+
+int scan_op() {
+    int c;
+    int d;
+    int start;
+    start = spos;
+    c = takec();
+    d = peekc();
+    if (c == 61) {
+        if (d == 61) {
+            takec();
+            tokadd(TK_OP, OP_EQ, start, 2);
+            return 0;
+        }
+        tokadd(TK_OP, OP_ASN, start, 1);
+        return 0;
+    }
+    if (c == 33) {
+        if (d == 61) {
+            takec();
+            tokadd(TK_OP, OP_NE, start, 2);
+            return 0;
+        }
+        tokadd(TK_OP, OP_BANG, start, 1);
+        return 0;
+    }
+    if (c == 60) {
+        if (d == 61) {
+            takec();
+            tokadd(TK_OP, OP_LE, start, 2);
+            return 0;
+        }
+        tokadd(TK_OP, OP_LT, start, 1);
+        return 0;
+    }
+    if (c == 62) {
+        if (d == 61) {
+            takec();
+            tokadd(TK_OP, OP_GE, start, 2);
+            return 0;
+        }
+        tokadd(TK_OP, OP_GT, start, 1);
+        return 0;
+    }
+    if (c == 38) {
+        if (d == 38) {
+            takec();
+            tokadd(TK_OP, OP_AND, start, 2);
+            return 0;
+        }
+        die("unsupported operator");
+    }
+    if (c == 124) {
+        if (d == 124) {
+            takec();
+            tokadd(TK_OP, OP_OR, start, 2);
+            return 0;
+        }
+        die("unsupported operator");
+    }
+    if (c == 43) {
+        tokadd(TK_OP, OP_PLUS, start, 1);
+        return 0;
+    }
+    if (c == 45) {
+        tokadd(TK_OP, OP_MINUS, start, 1);
+        return 0;
+    }
+    if (c == 42) {
+        tokadd(TK_OP, OP_STAR, start, 1);
+        return 0;
+    }
+    if (c == 47) {
+        if (d == 47) {
+            die("no comment syntax");
+        }
+        if (d == 42) {
+            die("no comment syntax");
+        }
+        tokadd(TK_OP, OP_SLASH, start, 1);
+        return 0;
+    }
+    if (c == 37) {
+        tokadd(TK_OP, OP_PCT, start, 1);
+        return 0;
+    }
+    if (c == 40) {
+        tokadd(TK_OP, OP_LP, start, 1);
+        return 0;
+    }
+    if (c == 41) {
+        tokadd(TK_OP, OP_RP, start, 1);
+        return 0;
+    }
+    if (c == 123) {
+        tokadd(TK_OP, OP_LB, start, 1);
+        return 0;
+    }
+    if (c == 125) {
+        tokadd(TK_OP, OP_RB, start, 1);
+        return 0;
+    }
+    if (c == 91) {
+        tokadd(TK_OP, OP_LK, start, 1);
+        return 0;
+    }
+    if (c == 93) {
+        tokadd(TK_OP, OP_RK, start, 1);
+        return 0;
+    }
+    if (c == 59) {
+        tokadd(TK_OP, OP_SEMI, start, 1);
+        return 0;
+    }
+    if (c == 44) {
+        tokadd(TK_OP, OP_COMMA, start, 1);
+        return 0;
+    }
+    die("unexpected character");
+    return 0;
+}
+
+int lex() {
+    int c;
+    lin = 1;
+    col = 1;
+    spos = 0;
+    ntok = 0;
+    while (1) {
+        while (1) {
+            if (spos >= srcn) {
+                break;
+            }
+            if (!is_space(peekc())) {
+                break;
+            }
+            takec();
+        }
+        if (spos >= srcn) {
+            tokadd(TK_EOF, 0, 0, 0);
+            return 0;
+        }
+        c = peekc();
+        if (is_digit(c)) {
+            scan_number();
+        } else if (is_alpha(c)) {
+            scan_ident();
+        } else if (c == 34) {
+            scan_string();
+        } else if (c == 39) {
+            scan_char();
+        } else {
+            scan_op();
+        }
+    }
+}

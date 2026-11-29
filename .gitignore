@@ -1,0 +1,11 @@
+ZLANG_RISCV_BIN
+ZLANG_EMULATOR
+__pycache__/
+*.pyc
+*.pyo
+build/
+out/
+*.o
+*.elf
+*.bin
+.venv/

@@ -1,0 +1,85 @@
+int total;
+int table[16];
+byte banner[32];
+
+int sum_to(int n) {
+    int i;
+    int acc;
+    i = 1;
+    acc = 0;
+    while (i <= n) {
+        acc = acc + i;
+        i = i + 1;
+    }
+    return acc;
+}
+
+int gcd(int a, int b) {
+    while (b != 0) {
+        int t;
+        t = b;
+        b = a % b;
+        a = t;
+    }
+    return a;
+}
+
+int classify(int n) {
+    if (n < 0) {
+        return 0 - 1;
+    }
+    if (n == 0) {
+        return 0;
+    }
+    return 1;
+}
+
+int main() {
+    int i;
+    int value;
+    i = 0;
+    while (i < 8) {
+        banner[i] = 0;
+        i = i + 1;
+    }
+    banner[0] = 'Z';
+    banner[1] = '-';
+    banner[2] = 'L';
+    banner[3] = 'a';
+    banner[4] = 'n';
+    banner[5] = 'g';
+    print(banner, "\n");
+    print("sum=", sum_to(10), "\n");
+    print("gcd=", gcd(84, 36), "\n");
+    total = 0;
+    i = 1;
+    while (i <= 10) {
+        if (i % 2 == 0) {
+            total = total + i;
+        } else {
+            total = total + 100;
+        }
+        i = i + 1;
+    }
+    print("total=", total, "\n");
+    print("neg=", classify(0 - 7), " zero=", classify(0), " pos=", classify(7), "\n");
+    value = 0;
+    i = 0;
+    while (i < 10) {
+        i = i + 1;
+        if (i == 3) {
+            continue;
+        }
+        if (i == 7) {
+            break;
+        }
+        value = value + i;
+    }
+    print("loop=", value, "\n");
+    print("logic=", (1 && 0), (0 || 3), !5, "\n");
+    print("math=", 7 / 2, ",", 0 - 7 / 2, ",", 7 % 3, ",", (0 - 7) % 3, "\n");
+    table[3] = 11;
+    table[4] = table[3] + 4;
+    print("table=", table[3], ",", table[4], "\n");
+    return 0;
+}

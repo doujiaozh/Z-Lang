@@ -1,0 +1,2649 @@
+int MAX_SRC = 62000;
+
+int MAX_OUT = 60000;
+
+int MAX_TOK = 42000;
+
+int MAX_NODE = 26000;
+
+int MAX_GLOBAL = 220;
+
+int MAX_FUNC = 160;
+
+int MAX_SYM = 400;
+
+int MAX_STR = 400;
+
+int MAX_BLK = 40;
+
+int LOCSLOTS = 180;
+
+int FRAME = 1024;
+
+int TK_EOF = 0;
+
+int TK_NUM = 1;
+
+int TK_ID = 2;
+
+int TK_KW = 3;
+
+int TK_STR = 4;
+
+int TK_CHR = 5;
+
+int TK_OP = 6;
+
+int KW_INT = 1;
+
+int KW_BYTE = 2;
+
+int KW_IF = 3;
+
+int KW_ELSE = 4;
+
+int KW_WHILE = 5;
+
+int KW_RETURN = 6;
+
+int KW_BREAK = 7;
+
+int KW_CONTINUE = 8;
+
+int KW_PRINT = 9;
+
+int KW_PUTC = 10;
+
+int KW_GETC = 11;
+
+int KW_EXIT = 12;
+
+int OP_ASN = 1;
+
+int OP_LP = 2;
+
+int OP_RP = 3;
+
+int OP_LB = 4;
+
+int OP_RB = 5;
+
+int OP_LK = 6;
+
+int OP_RK = 7;
+
+int OP_SEMI = 8;
+
+int OP_COMMA = 9;
+
+int OP_PLUS = 10;
+
+int OP_MINUS = 11;
+
+int OP_STAR = 12;
+
+int OP_SLASH = 13;
+
+int OP_PCT = 14;
+
+int OP_BANG = 15;
+
+int OP_LT = 16;
+
+int OP_LE = 17;
+
+int OP_GT = 18;
+
+int OP_GE = 19;
+
+int OP_EQ = 20;
+
+int OP_NE = 21;
+
+int OP_AND = 22;
+
+int OP_OR = 23;
+
+int N_BLOCK = 1;
+
+int N_DECL = 2;
+
+int N_IF = 3;
+
+int N_WHILE = 4;
+
+int N_RETURN = 5;
+
+int N_BREAK = 6;
+
+int N_CONTINUE = 7;
+
+int N_EXPR = 8;
+
+int N_ASSIGN = 9;
+
+int N_NUM = 10;
+
+int N_STR = 11;
+
+int N_IDENT = 12;
+
+int N_INDEX = 13;
+
+int N_CALL = 14;
+
+int N_PRINT = 15;
+
+int N_PUTC = 16;
+
+int N_GETC = 17;
+
+int N_EXIT = 18;
+
+int N_UNARY = 19;
+
+int N_BINARY = 20;
+
+int N_PROG = 21;
+
+int N_FUNC = 22;
+
+int N_PARAM = 23;
+
+int S_GLOBAL = 1;
+
+int S_PARAM = 2;
+
+int S_LOCAL = 3;
+
+byte src[62000];
+
+int srcn;
+
+byte obuf[60000];
+
+int outn;
+
+int tk[42000];
+
+int tval[42000];
+
+int tst[42000];
+
+int tln[42000];
+
+int tli[42000];
+
+int tco[42000];
+
+int ntok;
+
+int cp;
+
+int spos;
+
+int nk[26000];
+
+int na[26000];
+
+int nb[26000];
+
+int nc[26000];
+
+int nd[26000];
+
+int ne[26000];
+
+int nf[26000];
+
+int nn;
+
+int gn[220];
+
+int gl[220];
+
+int gby[220];
+
+int gne[220];
+
+int gin[220];
+
+int nglob;
+
+int fno[160];
+
+int fby[160];
+
+int fbd[160];
+
+int fpr[160];
+
+int fpn[160];
+
+int nfun;
+
+int snm[400];
+
+int skd[400];
+
+int ssl[400];
+
+int sby[400];
+
+int nsym;
+
+int sbl[40];
+
+int nbl;
+
+int nslot;
+
+int strt[400];
+
+int nstr;
+
+int nlab;
+
+int lnt[2000];
+
+int brk[40];
+
+int conn[40];
+
+int nloop;
+
+int lin;
+
+int col;
+
+int cfun;
+
+int gst;
+
+int gid;
+
+int gkd;
+
+int gsz;
+
+int q1;
+
+int q2;
+
+int q3;
+
+int q4;
+
+int digits[16];
+
+int putb(int c) {
+    if (outn >= MAX_OUT - 8) {
+        obuf[outn] = 0;
+        print(obuf);
+        outn = 0;
+    }
+    obuf[outn] = c;
+    outn = outn + 1;
+    return 0;
+}
+
+int putnl() {
+    return putb(10);
+}
+
+int putzs(byte s) {
+    int i;
+    i = 0;
+    while (s[i] != 0) {
+        putb(s[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+int puttok(int t) {
+    int i;
+    int p;
+    p = tst[t];
+    i = 0;
+    while (i < tln[t]) {
+        putb(src[p + i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+int putasc(int t) {
+    int i;
+    int p;
+    p = tst[t];
+    i = 0;
+    while (i < tln[t]) {
+        putb(src[p + i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+int putuint(int v) {
+    int n;
+    int d;
+    if (v == 0) {
+        putb(48);
+        return 0;
+    }
+    n = 0;
+    while (v > 0) {
+        d = v % 10;
+        digits[n] = d;
+        n = n + 1;
+        v = v / 10;
+    }
+    while (n > 0) {
+        n = n - 1;
+        putb(digits[n] + 48);
+    }
+    return 0;
+}
+
+int putint(int v) {
+    if (v < 0) {
+        putb(45);
+        return putuint(0 - v);
+    }
+    return putuint(v);
+}
+
+int indent() {
+    putb(32);
+    putb(32);
+    putb(32);
+    return putb(32);
+}
+
+int em(byte s) {
+    putzs(s);
+    return putnl();
+}
+
+int emi(byte s) {
+    indent();
+    putzs(s);
+    return putnl();
+}
+
+int em2(byte a, byte b) {
+    putzs(a);
+    putzs(b);
+    return putnl();
+}
+
+int emn(byte a, int v) {
+    putzs(a);
+    putint(v);
+    return putnl();
+}
+
+int emsl(byte a, int v) {
+    putzs(a);
+    putint(v);
+    putzs("(s0)");
+    return putnl();
+}
+
+int emsec(byte a) {
+    indent();
+    putzs(a);
+    return putnl();
+}
+
+int emt(byte a, int t) {
+    putzs(a);
+    puttok(t);
+    return putnl();
+}
+
+int putlabel(int id) {
+    putzs("__z_l");
+    putint(id);
+    putb(95);
+    q4 = lnt[id];
+    if (q4 == 1) {
+        return putzs("else");
+    }
+    if (q4 == 2) {
+        return putzs("endif");
+    }
+    if (q4 == 3) {
+        return putzs("while");
+    }
+    if (q4 == 4) {
+        return putzs("endwhile");
+    }
+    if (q4 == 5) {
+        return putzs("and_false");
+    }
+    if (q4 == 6) {
+        return putzs("and_end");
+    }
+    if (q4 == 7) {
+        return putzs("or_true");
+    }
+    return putzs("or_end");
+}int lab_new(int code) {
+    nlab = nlab + 1;
+    lnt[nlab] = code;
+    return nlab;
+}
+
+int lab_here(int id) {
+    putlabel(id);
+    putb(58);
+    return putnl();
+}
+
+int lab_jump(int id) {
+    putzs("    j ");
+    putlabel(id);
+    return putnl();
+}
+
+int lab_beq(int id) {
+    putzs("    beq a0, zero, ");
+    putlabel(id);
+    return putnl();
+}
+
+int lab_bne(int id) {
+    putzs("    bne a0, zero, ");
+    putlabel(id);
+    return putnl();
+}
+
+int putlab(int t) {
+    putzs("__z_str_");
+    putint(t);
+    putb(58);
+    return putnl();
+}
+
+int putglob(int t) {
+    indent();
+    putzs(".globl ");
+    puttok(t);
+    return putnl();
+}
+
+int putname(int t) {
+    puttok(t);
+    putb(58);
+    return putnl();
+}
+
+int flush() {
+    obuf[outn] = 0;
+    print(obuf);
+    outn = 0;
+    return 0;
+}
+
+int die(byte msg) {
+    flush();
+    print("zlang: ", msg, "\n");
+    exit(1);
+    return 0;
+}
+
+int fatal(byte msg) {
+    flush();
+    print("zlang: ", lin, ":", col, ": ", msg, "\n");
+    exit(1);
+    return 0;
+}
+
+int fatal_tok(byte msg) {
+    flush();
+    print("zlang: ", tli[cp], ":", tco[cp], ": ", msg, " but found '");
+    puttok(cp);
+    print("'\n");
+    exit(1);
+    return 0;
+}
+
+int is_digit(int c) {
+    if (c >= 48) {
+        if (c <= 57) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int is_lower(int c) {
+    if (c >= 97) {
+        if (c <= 122) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int is_upper(int c) {
+    if (c >= 65) {
+        if (c <= 90) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int is_alpha(int c) {
+    if (is_lower(c)) {
+        return 1;
+    }
+    return is_upper(c);
+}
+
+int is_alnum(int c) {
+    if (is_alpha(c)) {
+        return 1;
+    }
+    if (is_digit(c)) {
+        return 1;
+    }
+    if (c == 95) {
+        return 1;
+    }
+    return 0;
+}
+
+int is_space(int c) {
+    if (c == 32) {
+        return 1;
+    }
+    if (c == 9) {
+        return 1;
+    }
+    if (c == 10) {
+        return 1;
+    }
+    if (c == 13) {
+        return 1;
+    }
+    if (c == 11) {
+        return 1;
+    }
+    if (c == 12) {
+        return 1;
+    }
+    return 0;
+}
+
+int peekc() {
+    if (spos >= srcn) {
+        return 0;
+    }
+    return src[spos];
+}
+
+int takec() {
+    int c;
+    if (spos >= srcn) {
+        return 0;
+    }
+    c = src[spos];
+    spos = spos + 1;
+    if (c == 10) {
+        lin = lin + 1;
+        col = 1;
+    } else {
+        col = col + 1;
+    }
+    return c;
+}
+
+int same(int p, byte s, int n) {
+    int i;
+    i = 0;
+    while (i < n) {
+        if (src[p + i] != s[i]) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    if (s[n] != 0) {
+        return 0;
+    }
+    return 1;
+}
+
+int tokadd(int kind, int value, int start, int len) {
+    if (ntok >= MAX_TOK) {
+        die("too many tokens");
+    }
+    tk[ntok] = kind;
+    tval[ntok] = value;
+    tst[ntok] = start;
+    tln[ntok] = len;
+    tli[ntok] = lin;
+    tco[ntok] = col;
+    ntok = ntok + 1;
+    return ntok - 1;
+}
+
+int kwlook(int p, int n) {
+    if (n == 2) {
+        if (same(p, "if", 2)) {
+            return KW_IF;
+        }
+    }
+    if (n == 3) {
+        if (same(p, "int", 3)) {
+            return KW_INT;
+        }
+    }
+    if (n == 4) {
+        if (same(p, "byte", 4)) {
+            return KW_BYTE;
+        }
+        if (same(p, "else", 4)) {
+            return KW_ELSE;
+        }
+        if (same(p, "getc", 4)) {
+            return KW_GETC;
+        }
+        if (same(p, "exit", 4)) {
+            return KW_EXIT;
+        }
+    }
+    if (n == 5) {
+        if (same(p, "while", 5)) {
+            return KW_WHILE;
+        }
+        if (same(p, "break", 5)) {
+            return KW_BREAK;
+        }
+        if (same(p, "print", 5)) {
+            return KW_PRINT;
+        }
+        if (same(p, "putc", 5)) {
+            return KW_PUTC;
+        }
+    }
+    if (n == 6) {
+        if (same(p, "return", 6)) {
+            return KW_RETURN;
+        }
+    }
+    if (n == 8) {
+        if (same(p, "continue", 8)) {
+            return KW_CONTINUE;
+        }
+    }
+    return 0;
+}
+
+int scan_string() {
+    int start;
+    int inner;
+    int c;
+    takec();
+    start = spos;
+    inner = 0;
+    while (1) {
+        if (spos >= srcn) {
+            die("unterminated string");
+        }
+        c = peekc();
+        if (c == 10) {
+            die("newline inside string");
+        }
+        if (c == 34) {
+            takec();
+            break;
+        }
+        if (c == 92) {
+            takec();
+            if (spos >= srcn) {
+                die("unterminated escape");
+            }
+            takec();
+            inner = inner + 2;
+        } else {
+            takec();
+            inner = inner + 1;
+        }
+    }
+    tokadd(TK_STR, 0, start, inner);
+    return 0;
+}
+
+int esc_val(int c) {
+    if (c == 110) {
+        return 10;
+    }
+    if (c == 116) {
+        return 9;
+    }
+    if (c == 114) {
+        return 13;
+    }
+    if (c == 48) {
+        return 0;
+    }
+    if (c == 92) {
+        return 92;
+    }
+    if (c == 39) {
+        return 39;
+    }
+    if (c == 34) {
+        return 34;
+    }
+    if (c == 97) {
+        return 7;
+    }
+    if (c == 98) {
+        return 8;
+    }
+    if (c == 102) {
+        return 12;
+    }
+    if (c == 118) {
+        return 11;
+    }
+    return 0 - 1;
+}
+
+int scan_char() {
+    int c;
+    int value;
+    takec();
+    if (spos >= srcn) {
+        die("unterminated character");
+    }
+    c = peekc();
+    if (c == 92) {
+        takec();
+        c = takec();
+        value = esc_val(c);
+        if (value < 0) {
+            die("unknown escape");
+        }
+    } else {
+        value = takec();
+    }
+    if (spos >= srcn) {
+        die("unterminated character");
+    }
+    if (peekc() != 39) {
+        die("unterminated character");
+    }
+    takec();
+    tokadd(TK_CHR, value, 0, 0);
+    return 0;
+}
+
+int scan_number() {
+    int value;
+    int start;
+    value = 0;
+    start = spos;
+    while (is_digit(peekc())) {
+        value = value * 10 + takec() - 48;
+    }
+    tokadd(TK_NUM, value, start, spos - start);
+    return 0;
+}
+
+int scan_ident() {
+    int start;
+    int kw;
+    start = spos;
+    while (is_alnum(peekc())) {
+        takec();
+    }
+    kw = kwlook(start, spos - start);
+    if (kw != 0) {
+        tokadd(TK_KW, kw, start, spos - start);
+    } else {
+        tokadd(TK_ID, 0, start, spos - start);
+    }
+    return 0;
+}
+
+int scan_op() {
+    int c;
+    int d;
+    int start;
+    start = spos;
+    c = takec();
+    d = peekc();
+    if (c == 61) {
+        if (d == 61) {
+            takec();
+            tokadd(TK_OP, OP_EQ, start, 2);
+            return 0;
+        }
+        tokadd(TK_OP, OP_ASN, start, 1);
+        return 0;
+    }
+    if (c == 33) {
+        if (d == 61) {
+            takec();
+            tokadd(TK_OP, OP_NE, start, 2);
+            return 0;
+        }
+        tokadd(TK_OP, OP_BANG, start, 1);
+        return 0;
+    }
+    if (c == 60) {
+        if (d == 61) {
+            takec();
+            tokadd(TK_OP, OP_LE, start, 2);
+            return 0;
+        }
+        tokadd(TK_OP, OP_LT, start, 1);
+        return 0;
+    }
+    if (c == 62) {
+        if (d == 61) {
+            takec();
+            tokadd(TK_OP, OP_GE, start, 2);
+            return 0;
+        }
+        tokadd(TK_OP, OP_GT, start, 1);
+        return 0;
+    }
+    if (c == 38) {
+        if (d == 38) {
+            takec();
+            tokadd(TK_OP, OP_AND, start, 2);
+            return 0;
+        }
+        die("unsupported operator");
+    }
+    if (c == 124) {
+        if (d == 124) {
+            takec();
+            tokadd(TK_OP, OP_OR, start, 2);
+            return 0;
+        }
+        die("unsupported operator");
+    }
+    if (c == 43) {
+        tokadd(TK_OP, OP_PLUS, start, 1);
+        return 0;
+    }
+    if (c == 45) {
+        tokadd(TK_OP, OP_MINUS, start, 1);
+        return 0;
+    }
+    if (c == 42) {
+        tokadd(TK_OP, OP_STAR, start, 1);
+        return 0;
+    }
+    if (c == 47) {
+        if (d == 47) {
+            die("no comment syntax");
+        }
+        if (d == 42) {
+            die("no comment syntax");
+        }
+        tokadd(TK_OP, OP_SLASH, start, 1);
+        return 0;
+    }
+    if (c == 37) {
+        tokadd(TK_OP, OP_PCT, start, 1);
+        return 0;
+    }
+    if (c == 40) {
+        tokadd(TK_OP, OP_LP, start, 1);
+        return 0;
+    }
+    if (c == 41) {
+        tokadd(TK_OP, OP_RP, start, 1);
+        return 0;
+    }
+    if (c == 123) {
+        tokadd(TK_OP, OP_LB, start, 1);
+        return 0;
+    }
+    if (c == 125) {
+        tokadd(TK_OP, OP_RB, start, 1);
+        return 0;
+    }
+    if (c == 91) {
+        tokadd(TK_OP, OP_LK, start, 1);
+        return 0;
+    }
+    if (c == 93) {
+        tokadd(TK_OP, OP_RK, start, 1);
+        return 0;
+    }
+    if (c == 59) {
+        tokadd(TK_OP, OP_SEMI, start, 1);
+        return 0;
+    }
+    if (c == 44) {
+        tokadd(TK_OP, OP_COMMA, start, 1);
+        return 0;
+    }
+    die("unexpected character");
+    return 0;
+}
+
+int lex() {
+    int c;
+    lin = 1;
+    col = 1;
+    spos = 0;
+    ntok = 0;
+    while (1) {
+        while (1) {
+            if (spos >= srcn) {
+                break;
+            }
+            if (!is_space(peekc())) {
+                break;
+            }
+            takec();
+        }
+        if (spos >= srcn) {
+            tokadd(TK_EOF, 0, 0, 0);
+            return 0;
+        }
+        c = peekc();
+        if (is_digit(c)) {
+            scan_number();
+        } else if (is_alpha(c)) {
+            scan_ident();
+        } else if (c == 34) {
+            scan_string();
+        } else if (c == 39) {
+            scan_char();
+        } else {
+            scan_op();
+        }
+    }
+}
+
+int node_new(int kind) {
+    int i;
+    if (nn >= MAX_NODE) {
+        die("too many syntax nodes");
+    }
+    i = nn;
+    nk[i] = kind;
+    na[i] = 0 - 1;
+    nb[i] = 0 - 1;
+    nc[i] = 0 - 1;
+    nd[i] = 0 - 1;
+    ne[i] = 0 - 1;
+    nf[i] = 0 - 1;
+    nn = nn + 1;
+    return i;
+}
+
+int cur_op(int v) {
+    if (tk[cp] == TK_OP) {
+        if (tval[cp] == v) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int cur_kw(int v) {
+    if (tk[cp] == TK_KW) {
+        if (tval[cp] == v) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int at_type() {
+    if (cur_kw(KW_INT)) {
+        return 1;
+    }
+    return cur_kw(KW_BYTE);
+}
+
+int need_op(int v) {
+    if (!cur_op(v)) {
+        fatal_tok("expected a different token");
+    }
+    cp = cp + 1;
+    return 0;
+}
+
+int need_id() {
+    int t;
+    if (tk[cp] != TK_ID) {
+        fatal_tok("expected an identifier");
+    }
+    t = cp;
+    cp = cp + 1;
+    return t;
+}
+
+int take_type() {
+    if (cur_kw(KW_BYTE)) {
+        cp = cp + 1;
+        return 1;
+    }
+    if (cur_kw(KW_INT)) {
+        cp = cp + 1;
+        return 0;
+    }
+    fatal("expected a type");
+    return 0;
+}
+
+int is_builtin(int t) {
+    int n;
+    n = tln[t];
+    if (n == 2) {
+        if (same(tst[t], "if", 2)) {
+            return 1;
+        }
+    }
+    if (n == 3) {
+        if (same(tst[t], "int", 3)) {
+            return 1;
+        }
+    }
+    if (n == 4) {
+        if (same(tst[t], "byte", 4)) {
+            return 1;
+        }
+        if (same(tst[t], "else", 4)) {
+            return 1;
+        }
+        if (same(tst[t], "getc", 4)) {
+            return 1;
+        }
+        if (same(tst[t], "exit", 4)) {
+            return 1;
+        }
+    }
+    if (n == 5) {
+        if (same(tst[t], "while", 5)) {
+            return 1;
+        }
+        if (same(tst[t], "break", 5)) {
+            return 1;
+        }
+        if (same(tst[t], "print", 5)) {
+            return 1;
+        }
+        if (same(tst[t], "putc", 5)) {
+            return 1;
+        }
+    }
+    if (n == 6) {
+        if (same(tst[t], "return", 6)) {
+            return 1;
+        }
+    }
+    if (n == 8) {
+        if (same(tst[t], "continue", 8)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int parse_num() {
+    int neg;
+    int v;
+    neg = 0;
+    if (cur_op(OP_MINUS)) {
+        cp = cp + 1;
+        neg = 1;
+    }
+    if (tk[cp] == TK_NUM) {
+        v = tval[cp];
+        cp = cp + 1;
+    } else if (tk[cp] == TK_CHR) {
+        v = tval[cp];
+        cp = cp + 1;
+    } else {
+        fatal("expected a constant initializer");
+        v = 0;
+    }
+    if (neg) {
+        return 0 - v;
+    }
+    return v;
+}
+
+int parse_global(int is_byte, int name) {
+    int g;
+    int count;
+    int init;
+    count = 0;
+    init = 0;
+    if (cur_op(OP_LK)) {
+        cp = cp + 1;
+        if (tk[cp] != TK_NUM) {
+            fatal("expected an array size");
+        }
+        count = tval[cp];
+        cp = cp + 1;
+        need_op(OP_RK);
+    } else {
+        if (cur_op(OP_ASN)) {
+            cp = cp + 1;
+            init = parse_num();
+        }
+    }
+    need_op(OP_SEMI);
+    g = node_new(N_DECL);
+    na[g] = name;
+    nb[g] = is_byte;
+    nc[g] = count;
+    nd[g] = init;
+    return g;
+}
+
+int parse_params() {
+    int first;
+    int last;
+    int p;
+    int ty;
+    int nm;
+    first = 0 - 1;
+    last = 0 - 1;
+    if (cur_op(OP_RP)) {
+        return 0 - 1;
+    }
+    while (1) {
+        ty = take_type();
+        nm = need_id();
+        p = node_new(N_PARAM);
+        na[p] = nm;
+        nb[p] = ty;
+        if (first < 0) {
+            first = p;
+        } else {
+            nf[last] = p;
+        }
+        last = p;
+        if (!cur_op(OP_COMMA)) {
+            break;
+        }
+        cp = cp + 1;
+    }
+    return first;
+}
+
+int parse_function(int is_byte, int name) {
+    int f;
+    int params;
+    int body;
+    need_op(OP_LP);
+    params = parse_params();
+    need_op(OP_RP);
+    body = parse_block();
+    f = node_new(N_FUNC);
+    na[f] = name;
+    nb[f] = is_byte;
+    nc[f] = params;
+    nd[f] = body;
+    return f;
+}
+
+int parse_program() {
+    int prog;
+    int first_g;
+    int last_g;
+    int first_f;
+    int last_f;
+    int item;
+    int ty;
+    int nm;
+    prog = node_new(N_PROG);
+    first_g = 0 - 1;
+    last_g = 0 - 1;
+    first_f = 0 - 1;
+    last_f = 0 - 1;
+    while (tk[cp] != TK_EOF) {
+        ty = take_type();
+        nm = need_id();
+        if (cur_op(OP_LP)) {
+            item = parse_function(ty, nm);
+            if (first_f < 0) {
+                first_f = item;
+            } else {
+                nf[last_f] = item;
+            }
+            last_f = item;
+        } else {
+            item = parse_global(ty, nm);
+            if (first_g < 0) {
+                first_g = item;
+            } else {
+                nf[last_g] = item;
+            }
+            last_g = item;
+        }
+    }
+    na[prog] = first_g;
+    nb[prog] = first_f;
+    return prog;
+}
+
+int parse_block() {
+    int b;
+    int first;
+    int last;
+    int s;
+    need_op(OP_LB);
+    first = 0 - 1;
+    last = 0 - 1;
+    while (!cur_op(OP_RB)) {
+        if (tk[cp] == TK_EOF) {
+            fatal("unterminated block");
+        }
+        s = parse_stmt();
+        if (first < 0) {
+            first = s;
+        } else {
+            nf[last] = s;
+        }
+        last = s;
+    }
+    cp = cp + 1;
+    b = node_new(N_BLOCK);
+    na[b] = first;
+    return b;
+}
+
+int parse_stmt() {
+    int s;
+    int node;
+    int cond;
+    int then_node;
+    int else_node;
+    int body;
+    int value;
+    int ty;
+    int nm;
+    if (cur_op(OP_SEMI)) {
+        cp = cp + 1;
+        node = node_new(N_BLOCK);
+        na[node] = 0 - 1;
+        return node;
+    }
+    if (cur_op(OP_LB)) {
+        return parse_block();
+    }
+    if (at_type()) {
+        ty = take_type();
+        nm = need_id();
+        value = 0 - 1;
+        if (cur_op(OP_ASN)) {
+            cp = cp + 1;
+            value = parse_expr();
+        }
+        need_op(OP_SEMI);
+        node = node_new(N_DECL);
+        na[node] = nm;
+        nb[node] = ty;
+        nc[node] = 0;
+        nd[node] = 0;
+        ne[node] = value;
+        return node;
+    }
+    if (cur_kw(KW_IF)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        cond = parse_expr();
+        need_op(OP_RP);
+        then_node = parse_stmt();
+        else_node = 0 - 1;
+        if (cur_kw(KW_ELSE)) {
+            cp = cp + 1;
+            else_node = parse_stmt();
+        }
+        node = node_new(N_IF);
+        na[node] = cond;
+        nb[node] = then_node;
+        nc[node] = else_node;
+        return node;
+    }
+    if (cur_kw(KW_WHILE)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        cond = parse_expr();
+        need_op(OP_RP);
+        body = parse_stmt();
+        node = node_new(N_WHILE);
+        na[node] = cond;
+        nb[node] = body;
+        return node;
+    }
+    if (cur_kw(KW_RETURN)) {
+        cp = cp + 1;
+        if (cur_op(OP_SEMI)) {
+            cp = cp + 1;
+            node = node_new(N_RETURN);
+            na[node] = 0 - 1;
+            return node;
+        }
+        value = parse_expr();
+        need_op(OP_SEMI);
+        node = node_new(N_RETURN);
+        na[node] = value;
+        return node;
+    }
+    if (cur_kw(KW_BREAK)) {
+        cp = cp + 1;
+        need_op(OP_SEMI);
+        return node_new(N_BREAK);
+    }
+    if (cur_kw(KW_CONTINUE)) {
+        cp = cp + 1;
+        need_op(OP_SEMI);
+        return node_new(N_CONTINUE);
+    }
+    value = parse_expr();
+    if (cur_op(OP_ASN)) {
+        cp = cp + 1;
+        node = node_new(N_ASSIGN);
+        na[node] = value;
+        nb[node] = parse_expr();
+        need_op(OP_SEMI);
+        return node;
+    }
+    need_op(OP_SEMI);
+    node = node_new(N_EXPR);
+    na[node] = value;
+    return node;
+}
+
+int parse_or() {
+    int left;
+    int node;
+    left = parse_and();
+    while (cur_op(OP_OR)) {
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = OP_OR;
+        na[node] = left;
+        nb[node] = parse_and();
+        left = node;
+    }
+    return left;
+}
+
+int parse_and() {
+    int left;
+    int node;
+    left = parse_eq();
+    while (cur_op(OP_AND)) {
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = OP_AND;
+        na[node] = left;
+        nb[node] = parse_eq();
+        left = node;
+    }
+    return left;
+}
+
+int parse_eq() {
+    int left;
+    int node;
+    int op;
+    left = parse_rel();
+    while (1) {
+        if (cur_op(OP_EQ)) {
+            op = OP_EQ;
+        } else if (cur_op(OP_NE)) {
+            op = OP_NE;
+        } else {
+            break;
+        }
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = op;
+        na[node] = left;
+        nb[node] = parse_rel();
+        left = node;
+    }
+    return left;
+}
+
+int parse_rel() {
+    int left;
+    int node;
+    int op;
+    left = parse_add();
+    while (1) {
+        if (cur_op(OP_LT)) {
+            op = OP_LT;
+        } else if (cur_op(OP_LE)) {
+            op = OP_LE;
+        } else if (cur_op(OP_GT)) {
+            op = OP_GT;
+        } else if (cur_op(OP_GE)) {
+            op = OP_GE;
+        } else {
+            break;
+        }
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = op;
+        na[node] = left;
+        nb[node] = parse_add();
+        left = node;
+    }
+    return left;
+}
+
+int parse_add() {
+    int left;
+    int node;
+    int op;
+    left = parse_mul();
+    while (1) {
+        if (cur_op(OP_PLUS)) {
+            op = OP_PLUS;
+        } else if (cur_op(OP_MINUS)) {
+            op = OP_MINUS;
+        } else {
+            break;
+        }
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = op;
+        na[node] = left;
+        nb[node] = parse_mul();
+        left = node;
+    }
+    return left;
+}
+
+int parse_mul() {
+    int left;
+    int node;
+    int op;
+    left = parse_unary();
+    while (1) {
+        if (cur_op(OP_STAR)) {
+            op = OP_STAR;
+        } else if (cur_op(OP_SLASH)) {
+            op = OP_SLASH;
+        } else if (cur_op(OP_PCT)) {
+            op = OP_PCT;
+        } else {
+            break;
+        }
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = op;
+        na[node] = left;
+        nb[node] = parse_unary();
+        left = node;
+    }
+    return left;
+}
+
+int parse_unary() {
+    int node;
+    int op;
+    if (cur_op(OP_MINUS)) {
+        cp = cp + 1;
+        node = node_new(N_UNARY);
+        nc[node] = OP_MINUS;
+        na[node] = parse_unary();
+        return node;
+    }
+    if (cur_op(OP_BANG)) {
+        cp = cp + 1;
+        node = node_new(N_UNARY);
+        nc[node] = OP_BANG;
+        na[node] = parse_unary();
+        return node;
+    }
+    return parse_postfix();
+}
+
+int parse_args() {
+    int first;
+    int last;
+    int item;
+    first = 0 - 1;
+    last = 0 - 1;
+    if (cur_op(OP_RP)) {
+        return 0 - 1;
+    }
+    while (1) {
+        item = parse_expr();
+        if (first < 0) {
+            first = item;
+        } else {
+            nf[last] = item;
+        }
+        last = item;
+        if (!cur_op(OP_COMMA)) {
+            break;
+        }
+        cp = cp + 1;
+    }
+    return first;
+}
+
+int parse_postfix() {
+    int node;
+    int index;
+    int id;
+    int args;
+    node = parse_primary();
+    while (cur_op(OP_LK)) {
+        cp = cp + 1;
+        index = parse_expr();
+        need_op(OP_RK);
+        id = node_new(N_INDEX);
+        na[id] = node;
+        nb[id] = index;
+        node = id;
+    }
+    return node;
+}
+
+int parse_primary() {
+    int node;
+    int t;
+    int args;
+    if (tk[cp] == TK_NUM) {
+        node = node_new(N_NUM);
+        na[node] = tval[cp];
+        cp = cp + 1;
+        return node;
+    }
+    if (tk[cp] == TK_CHR) {
+        node = node_new(N_NUM);
+        na[node] = tval[cp];
+        cp = cp + 1;
+        return node;
+    }
+    if (tk[cp] == TK_STR) {
+        t = cp;
+        cp = cp + 1;
+        node = node_new(N_STR);
+        na[node] = t;
+        na[node] = t;
+        return node;
+    }
+    if (tk[cp] == TK_ID) {
+        t = cp;
+        cp = cp + 1;
+        if (cur_op(OP_LP)) {
+            cp = cp + 1;
+            args = parse_args();
+            need_op(OP_RP);
+            node = node_new(N_CALL);
+            na[node] = t;
+            nb[node] = args;
+            return node;
+        }
+        node = node_new(N_IDENT);
+        na[node] = t;
+        return node;
+    }
+    if (cur_op(OP_LP)) {
+        cp = cp + 1;
+        node = parse_expr();
+        need_op(OP_RP);
+        return node;
+    }
+    if (cur_kw(KW_PRINT)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        args = parse_args();
+        need_op(OP_RP);
+        node = node_new(N_PRINT);
+        na[node] = args;
+        return node;
+    }
+    if (cur_kw(KW_PUTC)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        args = parse_expr();
+        need_op(OP_RP);
+        node = node_new(N_PUTC);
+        na[node] = args;
+        return node;
+    }
+    if (cur_kw(KW_GETC)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        need_op(OP_RP);
+        return node_new(N_GETC);
+    }
+    if (cur_kw(KW_EXIT)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        args = parse_expr();
+        need_op(OP_RP);
+        node = node_new(N_EXIT);
+        na[node] = args;
+        return node;
+    }
+    fatal("unexpected token in an expression");
+    return 0;
+}
+
+int parse_expr() {
+    return parse_or();
+}
+
+int tok_eq(int a, int b) {
+    int i;
+    if (tln[a] != tln[b]) {
+        return 0;
+    }
+    i = 0;
+    while (i < tln[a]) {
+        if (src[tst[a] + i] != src[tst[b] + i]) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+int sem_err(int t, byte msg) {
+    flush();
+    print("zlang: ", tli[t], ":", tco[t], ": ", msg, "\n");
+    exit(1);
+    return 0;
+}
+
+int find_global(int tok) {
+    int i;
+    i = 0;
+    while (i < nglob) {
+        if (tok_eq(gn[i], tok)) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+int find_func(int tok) {
+    int i;
+    i = 0;
+    while (i < nfun) {
+        if (tok_eq(fno[i], tok)) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+int sym_add(int kind, int tok, int slot, int is_byte) {
+    int i;
+    if (nsym >= MAX_SYM) {
+        sem_err(tok, "too many symbols");
+    }
+    i = nsym;
+    snm[i] = tok;
+    skd[i] = kind;
+    ssl[i] = slot;
+    sby[i] = is_byte;
+    nsym = nsym + 1;
+    return i;
+}
+
+int sym_find(int tok) {
+    int i;
+    i = nsym - 1;
+    while (i >= 0) {
+        if (tok_eq(snm[i], tok)) {
+            return i;
+        }
+        i = i - 1;
+    }
+    return 0 - 1;
+}
+
+int new_slot(int tok) {
+    int s;
+    s = nslot;
+    nslot = nslot + 1;
+    if (nslot > LOCSLOTS) {
+        sem_err(tok, "too many local slots in one function");
+    }
+    return s;
+}
+
+int sem_declare(int node) {
+    int tok;
+    int start;
+    int i;
+    int s;
+    tok = na[node];
+    start = 0;
+    if (nbl > 0) {
+        start = sbl[nbl - 1];
+    }
+    i = start;
+    while (i < nsym) {
+        if (tok_eq(snm[i], tok)) {
+            sem_err(tok, "duplicate local name");
+        }
+        i = i + 1;
+    }
+    s = new_slot(tok);
+    sym_add(S_LOCAL, tok, s, nb[node]);
+    nc[node] = s;
+    return 0;
+}
+
+int sem_block(int node) {
+    int start;
+    int keep;
+    int s;
+    start = nsym;
+    keep = nslot;
+    if (nbl >= 24) {
+        die("blocks nested too deeply");
+    }
+    sbl[nbl] = start;
+    nbl = nbl + 1;
+    s = na[node];
+    while (s >= 0) {
+        sem_stmt(s);
+        s = nf[s];
+    }
+    nbl = nbl - 1;
+    nsym = start;
+    nslot = keep;
+    return 0;
+}
+
+int sem_stmt(int node) {
+    int k;
+    int s;
+    k = nk[node];
+    if (k == N_BLOCK) {
+        return sem_block(node);
+    }
+    if (k == N_DECL) {
+        if (ne[node] >= 0) {
+            sem_expr(ne[node]);
+        }
+        return sem_declare(node);
+    }
+    if (k == N_IF) {
+        sem_expr(na[node]);
+        sem_stmt(nb[node]);
+        if (nc[node] >= 0) {
+            sem_stmt(nc[node]);
+        }
+        return 0;
+    }
+    if (k == N_WHILE) {
+        sem_expr(na[node]);
+        return sem_stmt(nb[node]);
+    }
+    if (k == N_RETURN) {
+        if (na[node] >= 0) {
+            sem_expr(na[node]);
+        }
+        return 0;
+    }
+    if (k == N_BREAK) {
+        return 0;
+    }
+    if (k == N_CONTINUE) {
+        return 0;
+    }
+    if (k == N_ASSIGN) {
+        sem_lvalue(na[node]);
+        return sem_expr(nb[node]);
+    }
+    if (k == N_EXPR) {
+        return sem_expr(na[node]);
+    }
+    die("unsupported statement");
+    return 0;
+}
+
+int sem_lvalue(int node) {
+    int k;
+    int sym;
+    int g;
+    int tok;
+    k = nk[node];
+    if (k == N_IDENT) {
+        tok = na[node];
+        sym = sym_find(tok);
+        if (sym >= 0) {
+            nb[node] = skd[sym];
+            nc[node] = ssl[sym];
+            nd[node] = sby[sym];
+            return 0;
+        }
+        g = find_global(tok);
+        if (g < 0) {
+            sem_err(tok, "use of an undeclared name");
+        }
+        if (gne[g] > 0) {
+            sem_err(tok, "cannot assign to an array");
+        }
+        nb[node] = S_GLOBAL;
+        nc[node] = g;
+        nd[node] = gby[g];
+        return 0;
+    }
+    if (k == N_INDEX) {
+        sem_expr(na[node]);
+        return sem_expr(nb[node]);
+    }
+    sem_err(0, "invalid assignment target");
+    return 0;
+}
+
+int sem_expr(int node) {
+    int k;
+    int sym;
+    int g;
+    int tok;
+    int f;
+    int cnt;
+    int s;
+    k = nk[node];
+    if (k == N_NUM) {
+        return 0;
+    }
+    if (k == N_STR) {
+        return 0;
+    }
+    if (k == N_IDENT) {
+        tok = na[node];
+        sym = sym_find(tok);
+        if (sym >= 0) {
+            nb[node] = skd[sym];
+            nc[node] = ssl[sym];
+            nd[node] = sby[sym];
+            return 0;
+        }
+        g = find_global(tok);
+        if (g < 0) {
+            sem_err(tok, "use of an undeclared name");
+        }
+        nb[node] = S_GLOBAL;
+        nc[node] = g;
+        nd[node] = gby[g];
+        return 0;
+    }
+    if (k == N_INDEX) {
+        sem_expr(na[node]);
+        return sem_expr(nb[node]);
+    }
+    if (k == N_CALL) {
+        tok = na[node];
+        f = find_func(tok);
+        if (f < 0) {
+            sem_err(tok, "call to an undefined function");
+        }
+        cnt = 0;
+        s = nb[node];
+        while (s >= 0) {
+            sem_expr(s);
+            cnt = cnt + 1;
+            s = nf[s];
+        }
+        if (cnt != fpn[f]) {
+            sem_err(tok, "wrong number of arguments");
+        }
+        nc[node] = fby[f];
+        return 0;
+    }
+    if (k == N_PRINT) {
+        s = na[node];
+        while (s >= 0) {
+            sem_expr(s);
+            s = nf[s];
+        }
+        return 0;
+    }
+    if (k == N_PUTC) {
+        return sem_expr(na[node]);
+    }
+    if (k == N_GETC) {
+        return 0;
+    }
+    if (k == N_EXIT) {
+        return sem_expr(na[node]);
+    }
+    if (k == N_UNARY) {
+        return sem_expr(na[node]);
+    }
+    if (k == N_BINARY) {
+        sem_expr(na[node]);
+        return sem_expr(nb[node]);
+    }
+    die("unsupported expression");
+    return 0;
+}
+
+int sem_function(int node) {
+    int p;
+    int tok;
+    cfun = node;
+    nsym = 0;
+    nbl = 0;
+    nslot = 0;
+    p = nc[node];
+    while (p >= 0) {
+        tok = na[p];
+        sym_add(S_PARAM, tok, new_slot(tok), nb[p]);
+        p = nf[p];
+    }
+    return sem_block(nd[node]);
+}
+
+int sem_run(int prog) {
+    int g;
+    int f;
+    int p;
+    int cnt;
+    int dup;
+    g = na[prog];
+    while (g >= 0) {
+        nglob = nglob + 1;
+        if (nglob > MAX_GLOBAL) {
+            sem_err(na[g], "too many globals");
+        }
+        gn[nglob - 1] = na[g];
+        gl[nglob - 1] = 0;
+        gby[nglob - 1] = nb[g];
+        gne[nglob - 1] = nc[g];
+        gin[nglob - 1] = nd[g];
+        g = nf[g];
+    }
+    f = nb[prog];
+    while (f >= 0) {
+        nfun = nfun + 1;
+        if (nfun > MAX_FUNC) {
+            sem_err(na[f], "too many functions");
+        }
+        fno[nfun - 1] = na[f];
+        fby[nfun - 1] = nb[f];
+        fbd[nfun - 1] = nd[f];
+        fpr[nfun - 1] = nc[f];
+        cnt = 0;
+        p = nc[f];
+        while (p >= 0) {
+            cnt = cnt + 1;
+            p = nf[p];
+        }
+        fpn[nfun - 1] = cnt;
+        if (cnt > 8) {
+            sem_err(na[f], "too many parameters");
+        }
+        f = nf[f];
+    }
+    f = nb[prog];
+    while (f >= 0) {
+        sem_function(f);
+        f = nf[f];
+    }
+    return 0;
+}
+
+int slot_off(int k) {
+    return 0 - 4 * (k + 1);
+}
+
+int tmp_off(int t) {
+    return 0 - (8 + 4 * t);
+}
+
+int push_a0() {
+    em("    addi sp, sp, -4");
+    return em("    sw a0, 0(sp)");
+}
+
+int pop_t0() {
+    em("    lw t0, 0(sp)");
+    return em("    addi sp, sp, 4");
+}
+
+int restore() {
+    em("    mv sp, s0");
+    em("    lw ra, 4(sp)");
+    em("    lw s0, 0(sp)");
+    em("    addi sp, sp, 8");
+    return em("    ret");
+}
+
+int elem_size(int e) {
+    int k;
+    if (e < 0) {
+        return 4;
+    }
+    k = nk[e];
+    if (k == N_STR) {
+        return 1;
+    }
+    if (k == N_IDENT) {
+        if (nb[e] == S_GLOBAL) {
+            if (gby[nc[e]] == 1) {
+                return 1;
+            }
+            return 4;
+        }
+        if (nd[e] == 1) {
+            return 1;
+        }
+        return 4;
+    }
+    if (k == N_CALL) {
+        if (nc[e] == 1) {
+            return 1;
+        }
+        return 4;
+    }
+    return 4;
+}
+
+int arg_reg(int n) {
+    if (n == 0) {
+        return 10;
+    }
+    if (n == 1) {
+        return 11;
+    }
+    if (n == 2) {
+        return 12;
+    }
+    if (n == 3) {
+        return 13;
+    }
+    if (n == 4) {
+        return 14;
+    }
+    if (n == 5) {
+        return 15;
+    }
+    if (n == 6) {
+        return 16;
+    }
+    return 17;
+}
+
+int reg_name(int r) {
+    if (r == 10) {
+        return putzs("a0");
+    }
+    if (r == 11) {
+        return putzs("a1");
+    }
+    if (r == 12) {
+        return putzs("a2");
+    }
+    if (r == 13) {
+        return putzs("a3");
+    }
+    if (r == 14) {
+        return putzs("a4");
+    }
+    if (r == 15) {
+        return putzs("a5");
+    }
+    if (r == 16) {
+        return putzs("a6");
+    }
+    return putzs("a7");
+}
+
+int gen_call(int node) {
+    int args;
+    int n;
+    int e;
+    args = nb[node];
+    n = 0;
+    e = args;
+    while (e >= 0) {
+        gen_expr(e);
+        push_a0();
+        n = n + 1;
+        e = nf[e];
+    }
+    q1 = n - 1;
+    while (q1 >= 0) {
+        putzs("    lw ");
+        reg_name(arg_reg(q1));
+        putzs(", 0(sp)");
+        putnl();
+        em("    addi sp, sp, 4");
+        q1 = q1 - 1;
+    }
+    emt("    call ", na[node]);
+    return 0;
+}
+
+int gen_print(int node) {
+    int e;
+    int text;
+    e = na[node];
+    while (e >= 0) {
+        text = 0;
+        if (nk[e] == N_STR) {
+            text = 1;
+        }
+        if (nk[e] == N_IDENT) {
+            if (nd[e] == 1) {
+                text = 1;
+            }
+        }
+        gen_expr(e);
+        if (text == 1) {
+            em("    call __z_print_str");
+        } else {
+            em("    call __z_print_int");
+        }
+        e = nf[e];
+    }
+    return 0;
+}
+
+int gen_bin(int node) {
+    int op;
+    int lab;
+    gen_expr(na[node]);
+    push_a0();
+    gen_expr(nb[node]);
+    pop_t0();
+    op = nc[node];
+    if (op == OP_PLUS) {
+        em("    add a0, t0, a0");
+        return 0;
+    }
+    if (op == OP_MINUS) {
+        em("    sub a0, t0, a0");
+        return 0;
+    }
+    if (op == OP_STAR) {
+        em("    mv a1, a0");
+        em("    mv a0, t0");
+        em("    call __z_mul");
+        return 0;
+    }
+    if (op == OP_SLASH) {
+        em("    mv a1, a0");
+        em("    mv a0, t0");
+        em("    call __z_div");
+        return 0;
+    }
+    if (op == OP_PCT) {
+        em("    mv a1, a0");
+        em("    mv a0, t0");
+        em("    call __z_rem");
+        return 0;
+    }
+    if (op == OP_LT) {
+        em("    slt a0, t0, a0");
+        return 0;
+    }
+    if (op == OP_GT) {
+        em("    slt a0, a0, t0");
+        return 0;
+    }
+    if (op == OP_LE) {
+        em("    slt a0, a0, t0");
+        em("    xori a0, a0, 1");
+        return 0;
+    }
+    if (op == OP_GE) {
+        em("    slt a0, t0, a0");
+        em("    xori a0, a0, 1");
+        return 0;
+    }
+    if (op == OP_EQ) {
+        em("    xor a0, t0, a0");
+        em("    sltiu a0, a0, 1");
+        return 0;
+    }
+    if (op == OP_NE) {
+        em("    xor a0, t0, a0");
+        em("    sltu a0, zero, a0");
+        return 0;
+    }
+    die("unsupported binary operator");
+    return 0;
+}
+
+int gen_logical(int node) {
+    int op;
+    int lab_false;
+    int lab_end;
+    op = nc[node];
+    if (op == OP_AND) {
+        lab_false = lab_new(5);
+        lab_end = lab_new(6);
+        gen_expr(na[node]);
+        lab_beq(lab_false);
+        gen_expr(nb[node]);
+        lab_beq(lab_false);
+        em("    li a0, 1");
+        lab_jump(lab_end);
+        lab_here(lab_false);
+        em("    li a0, 0");
+        lab_here(lab_end);
+        return 0;
+    }
+    lab_false = lab_new(7);
+    lab_end = lab_new(8);
+    gen_expr(na[node]);
+    lab_bne(lab_false);
+    gen_expr(nb[node]);
+    lab_bne(lab_false);
+    em("    li a0, 0");
+    lab_jump(lab_end);
+    lab_here(lab_false);
+    em("    li a0, 1");
+    lab_here(lab_end);
+    return 0;
+}
+
+int gen_expr(int node) {
+    int k;
+    int sz;
+    int t;
+    k = nk[node];
+    if (k == N_NUM) {
+        return emn("    li a0, ", na[node]);
+    }
+    if (k == N_STR) {
+        t = na[node];
+        putzs("    la a0, __z_str_");
+        putint(tval[t]);
+        return putnl();
+    }
+    if (k == N_IDENT) {
+        if (nb[node] == S_GLOBAL) {
+            if (gne[nc[node]] > 0) {
+                emt("    la a0, ", gn[nc[node]]);
+                return 0;
+            }
+            emt("    la t0, ", gn[nc[node]]);
+            return em("    lw a0, 0(t0)");
+        }
+        return emsl("    lw a0, ", slot_off(nc[node]));
+    }
+    if (k == N_INDEX) {
+        sz = elem_size(na[node]);
+        gen_expr(na[node]);
+        push_a0();
+        gen_expr(nb[node]);
+        if (sz == 4) {
+            em("    slli a0, a0, 2");
+        }
+        pop_t0();
+        em("    add t0, t0, a0");
+        if (sz == 1) {
+            return em("    lbu a0, 0(t0)");
+        }
+        return em("    lw a0, 0(t0)");
+    }
+    if (k == N_CALL) {
+        return gen_call(node);
+    }
+    if (k == N_PRINT) {
+        return gen_print(node);
+    }
+    if (k == N_PUTC) {
+        gen_expr(na[node]);
+        return em("    call __z_putc");
+    }
+    if (k == N_GETC) {
+        return em("    call __z_getc");
+    }
+    if (k == N_EXIT) {
+        gen_expr(na[node]);
+        return em("    call __z_exit");
+    }
+    if (k == N_UNARY) {
+        gen_expr(na[node]);
+        if (nc[node] == OP_MINUS) {
+            return em("    sub a0, zero, a0");
+        }
+        return em("    sltiu a0, a0, 1");
+    }
+    if (k == N_BINARY) {
+        if (nc[node] == OP_AND) {
+            return gen_logical(node);
+        }
+        if (nc[node] == OP_OR) {
+            return gen_logical(node);
+        }
+        return gen_bin(node);
+    }
+    die("unsupported expression");
+    return 0;
+}
+
+int gen_stmt(int node) {
+    int k;
+    int lab_else;
+    int lab_end;
+    int lab_top;
+    int sz;
+    int t;
+    k = nk[node];
+    if (k == N_BLOCK) {
+        t = na[node];
+        while (t >= 0) {
+            gen_stmt(t);
+            t = nf[t];
+        }
+        return 0;
+    }
+    if (k == N_DECL) {
+        if (ne[node] >= 0) {
+            gen_expr(ne[node]);
+            return emsl("    sw a0, ", slot_off(nc[node]));
+        }
+        return 0;
+    }
+    if (k == N_IF) {
+        lab_else = lab_new(1);
+        lab_end = lab_new(2);
+        gen_expr(na[node]);
+        lab_beq(lab_else);
+        gen_stmt(nb[node]);
+        lab_jump(lab_end);
+        lab_here(lab_else);
+        if (nc[node] >= 0) {
+            gen_stmt(nc[node]);
+        }
+        lab_here(lab_end);
+        return 0;
+    }
+    if (k == N_WHILE) {
+        lab_top = lab_new(3);
+        lab_end = lab_new(4);
+        lab_here(lab_top);
+        gen_expr(na[node]);
+        lab_beq(lab_end);
+        brk[nloop] = lab_end;
+        conn[nloop] = lab_top;
+        nloop = nloop + 1;
+        gen_stmt(nb[node]);
+        nloop = nloop - 1;
+        lab_jump(lab_top);
+        lab_here(lab_end);
+        return 0;
+    }
+    if (k == N_RETURN) {
+        if (na[node] < 0) {
+            em("    li a0, 0");
+        } else {
+            gen_expr(na[node]);
+        }
+        return restore();
+    }
+    if (k == N_BREAK) {
+        if (nloop == 0) {
+            die("break outside of a loop");
+        }
+        return lab_jump(brk[nloop - 1]);
+    }
+    if (k == N_CONTINUE) {
+        if (nloop == 0) {
+            die("continue outside of a loop");
+        }
+        return lab_jump(conn[nloop - 1]);
+    }
+    if (k == N_ASSIGN) {
+        if (nk[na[node]] == N_IDENT) {
+            gen_expr(nb[node]);
+            t = na[node];
+            if (nb[t] == S_GLOBAL) {
+                emt("    la t0, ", gn[nc[t]]);
+                return em("    sw a0, 0(t0)");
+            }
+            return emsl("    sw a0, ", slot_off(nc[t]));
+        }
+        sz = elem_size(na[na[node]]);
+        gen_expr(na[na[node]]);
+        push_a0();
+        gen_expr(nb[na[node]]);
+        if (sz == 4) {
+            em("    slli a0, a0, 2");
+        }
+        push_a0();
+        gen_expr(nb[node]);
+        em("    lw t1, 0(sp)");
+        em("    addi sp, sp, 4");
+        em("    lw t0, 0(sp)");
+        em("    addi sp, sp, 4");
+        em("    add t0, t0, t1");
+        if (sz == 1) {
+            return em("    sb a0, 0(t0)");
+        }
+        return em("    sw a0, 0(t0)");
+    }
+    if (k == N_EXPR) {
+        return gen_expr(na[node]);
+    }
+    die("unsupported statement");
+    return 0;
+}
+
+int gen_function(int node) {
+    int p;
+    int n;
+    cfun = node;
+    putglob(na[node]);
+    putname(na[node]);
+    em("    addi sp, sp, -8");
+    em("    sw ra, 4(sp)");
+    em("    sw s0, 0(sp)");
+    em("    mv s0, sp");
+    emn("    addi sp, sp, -", FRAME);
+    n = 0;
+    p = nc[node];
+    while (p >= 0) {
+        putzs("    sw ");
+        reg_name(arg_reg(n));
+        putzs(", ");
+        putint(slot_off(n));
+        putzs("(s0)");
+        putnl();
+        n = n + 1;
+        p = nf[p];
+    }
+    gen_stmt(nd[node]);
+    em("    li a0, 0");
+    return restore();
+}
+
+int gen_global_scalar(int i) {
+    em("    .align 2");
+    putglob(gn[i]);
+    putname(gn[i]);
+    return emn("    .word ", gin[i]);
+}
+
+int gen_global_array(int i) {
+    em("    .align 2");
+    putglob(gn[i]);
+    putname(gn[i]);
+    q1 = gne[i];
+    if (gby[i] == 0) {
+        q1 = gne[i] * 4;
+    }
+    return emn("    .space ", q1);
+}
+
+int gen_strings() {
+    int i;
+    if (nstr == 0) {
+        return 0;
+    }
+    em("    .section .rodata");
+    i = 0;
+    while (i < nstr) {
+        putlab(i);
+        putzs("    .asciz ");
+        putb(34);
+        putasc(strt[i]);
+        putb(34);
+        putnl();
+        i = i + 1;
+    }
+    return 0;
+}
+
+int gen_all(int prog) {
+    int f;
+    int i;
+    rt_load();
+    emit_rt(0, rt_hdr_end);
+    putnl();
+    f = nb[prog];
+    while (f >= 0) {
+        gen_function(f);
+        putnl();
+        f = nf[f];
+    }
+    emit_rt(rt_hdr_end, rt_body_end);
+    gen_strings();
+    i = 0;
+    q1 = 0;
+    while (i < nglob) {
+        if (gne[i] == 0) {
+            q1 = q1 + 1;
+        }
+        i = i + 1;
+    }
+    if (q1 > 0) {
+        em("    .section .data");
+        i = 0;
+        while (i < nglob) {
+            if (gne[i] == 0) {
+                gen_global_scalar(i);
+            }
+            i = i + 1;
+        }
+    }
+    i = 0;
+    q2 = 0;
+    while (i < nglob) {
+        if (gne[i] > 0) {
+            q2 = q2 + 1;
+        }
+        i = i + 1;
+    }
+    if (q2 > 0) {
+        em("    .section .bss");
+        i = 0;
+        while (i < nglob) {
+            if (gne[i] > 0) {
+                gen_global_array(i);
+            }
+            i = i + 1;
+        }
+    }
+    emit_rt(rt_body_end, RTCHUNKS);
+    return 0;
+}
+
+int read_all() {
+    int c;
+    int n;
+    n = 0;
+    c = getc();
+    while (c != 0) {
+        if (n >= MAX_SRC - 2) {
+            die("source file too large");
+        }
+        src[n] = c;
+        n = n + 1;
+        c = getc();
+    }
+    src[n] = 0;
+    srcn = n;
+    return 0;
+}
+
+int collect_strings() {
+    int i;
+    i = 0;
+    while (i < ntok) {
+        if (tk[i] == TK_STR) {
+            strt[nstr] = i;
+            nstr = nstr + 1;
+            tval[i] = nstr - 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+int main() {
+    int prog;
+    read_all();
+    lex();
+    prog = parse_program();
+    collect_strings();
+    sem_run(prog);
+    gen_all(prog);
+    flush();
+    return 0;
+}
+
+int RTCHUNKS = 12;
+
+int rt_hdr_end = 1;
+
+int rt_body_end = 11;
+
+int rtptr[20];
+
+int zstrlen(byte s) {
+    int i;
+    i = 0;
+    while (s[i] != 0) {
+        i = i + 1;
+    }
+    return i;
+}
+
+int rt_load() {
+    rtptr[0] = "    .option norelax\n    .section .text\n    .globl _start\n_start:\n    li t0, 0x3ffff0\n    mv sp, t0\n    call main\n    call __z_exit\n";
+    rtptr[1] = "__z_exit:\n    addi sp, sp, -8\n    sw ra, 4(sp)\n    sw a0, 0(sp)\n    call __z_flush\n    lw a0, 0(sp)\n    li a7, 93\n    ecall\n    ret\n__z_flush:\n    la t1, __z_buffer_len\n    lw a2, 0(t1)\n    beq a2, zero, __z_flush_done\n    li a0, 1\n    la a1, __z_buffer\n    li a7, 64\n    ecall\n    la t1, __z_buffer_len\n    sw zero, 0(t1)\n__z_flush_done:\n    ret\n__z_putc:\n    la t0, __z_buffer\n    la t1, __z_buffer_len\n    lw t2, 0(t1)\n    add t0, t0, t2\n    sb a0, 0(t0)\n    addi t2, t2, 1\n";
+    rtptr[2] = "    sw t2, 0(t1)\n    li t3, 4096\n    blt t2, t3, __z_putc_done\n    addi sp, sp, -8\n    sw ra, 4(sp)\n    call __z_flush\n    lw ra, 4(sp)\n    addi sp, sp, 8\n__z_putc_done:\n    ret\n__z_getc:\n    li t0, 0x10000000\n    lbu a0, 0(t0)\n    ret\n__z_print_str:\n    addi sp, sp, -16\n    sw ra, 12(sp)\n    sw s0, 8(sp)\n    addi s0, sp, 16\n    sw a0, -12(s0)\n__z_ps_loop:\n    lw t0, -12(s0)\n    lbu a0, 0(t0)\n    beq a0, zero, __z_ps_done\n    addi t0, t0, 1\n    sw t0, -12(s0)\n";
+    rtptr[3] = "    call __z_putc\n    j __z_ps_loop\n__z_ps_done:\n    lw ra, 12(sp)\n    lw s0, 8(sp)\n    addi sp, sp, 16\n    ret\n__z_print_int:\n    addi sp, sp, -32\n    sw ra, 28(sp)\n    sw s0, 24(sp)\n    addi s0, sp, 32\n    sw a0, -12(s0)\n    bge a0, zero, __z_pi_mag\n    li a0, 45\n    call __z_putc\n    lw t0, -12(s0)\n    sub t0, zero, t0\n    sw t0, -12(s0)\n__z_pi_mag:\n    lw t0, -12(s0)\n    bne t0, zero, __z_pi_digits\n    li a0, 48\n    call __z_putc\n    j __z_pi_done\n__z_pi_digits:\n";
+    rtptr[4] = "    sw zero, -16(s0)\n__z_pi_loop:\n    lw a0, -12(s0)\n    li a1, 10\n    call __z_rem\n    addi a0, a0, 48\n    lw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n    sb a0, 0(t1)\n    addi t0, t0, 1\n    sw t0, -16(s0)\n    lw a0, -12(s0)\n    li a1, 10\n    call __z_div\n    sw a0, -12(s0)\n    bne a0, zero, __z_pi_loop\n__z_pi_emit:\n    lw t0, -16(s0)\n    beq t0, zero, __z_pi_done\n    addi t0, t0, -1\n    sw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n";
+    rtptr[5] = "    lbu a0, 0(t1)\n    call __z_putc\n    j __z_pi_emit\n__z_pi_done:\n    lw ra, 28(sp)\n    lw s0, 24(sp)\n    addi sp, sp, 32\n    ret\n__z_mul:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_mul_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_mul_rhs:\n    bge a1, zero, __z_mul_ready\n    sub a1, zero, a1\n";
+    rtptr[6] = "    lw t0, -20(s0)\n    xori t0, t0, 1\n    sw t0, -20(s0)\n__z_mul_ready:\n    li t2, 0\n    li t3, 32\n__z_mul_loop:\n    andi t4, a1, 1\n    beq t4, zero, __z_mul_skip\n    add t2, t2, a0\n__z_mul_skip:\n    slli a0, a0, 1\n    srli a1, a1, 1\n    addi t3, t3, -1\n    bne t3, zero, __z_mul_loop\n    lw t0, -20(s0)\n    beq t0, zero, __z_mul_done\n    sub t2, zero, t2\n__z_mul_done:\n    mv a0, t2\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_udiv:\n";
+    rtptr[7] = "    beq a1, zero, __z_udiv_zero\n    li t3, 0\n    li t4, 32\n    li t0, 0\n__z_udiv_loop:\n    slli t0, t0, 1\n    srli t5, a0, 31\n    or t0, t0, t5\n    slli a0, a0, 1\n    slli t3, t3, 1\n    bltu t0, a1, __z_udiv_skip\n    sub t0, t0, a1\n    ori t3, t3, 1\n__z_udiv_skip:\n    addi t4, t4, -1\n    bne t4, zero, __z_udiv_loop\n    mv a1, t0\n    mv a0, t3\n    ret\n__z_udiv_zero:\n    li a0, 0\n    li a1, 0\n    ret\n__z_div:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n";
+    rtptr[8] = "    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_div_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_div_rhs:\n    bge a1, zero, __z_div_ready\n    sub a1, zero, a1\n    lw t0, -20(s0)\n    xori t0, t0, 1\n    sw t0, -20(s0)\n__z_div_ready:\n    beq a1, zero, __z_div_zero\n    call __z_udiv\n    lw t0, -20(s0)\n    beq t0, zero, __z_div_done\n    sub a0, zero, a0\n__z_div_done:\n";
+    rtptr[9] = "    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_div_zero:\n    li a0, 0\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_rem:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_rem_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_rem_rhs:\n    bge a1, zero, __z_rem_ready\n";
+    rtptr[10] = "    sub a1, zero, a1\n__z_rem_ready:\n    beq a1, zero, __z_rem_zero\n    call __z_udiv\n    mv a0, a1\n    lw t0, -20(s0)\n    beq t0, zero, __z_rem_done\n    sub a0, zero, a0\n__z_rem_done:\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_rem_zero:\n    li a0, 0\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n";
+    rtptr[11] = "    .section .bss\n    .align 2\n__z_buffer:\n    .space 4096\n__z_buffer_len:\n    .space 4\n__z_digit_stack:\n    .space 16\n";
+    return 0;
+}
+
+int emit_rt(int from, int to) {
+    int i;
+    i = from;
+    while (i < to) {
+        putzs(rtptr[i]);
+        i = i + 1;
+    }
+    return 0;
+}

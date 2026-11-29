@@ -1,0 +1,270 @@
+int gen_stmt(int node) {
+    int k;
+    int lab_else;
+    int lab_end;
+    int lab_top;
+    int sz;
+    int t;
+    k = nk[node];
+    if (k == N_BLOCK) {
+        t = na[node];
+        while (t >= 0) {
+            gen_stmt(t);
+            t = nf[t];
+        }
+        return 0;
+    }
+    if (k == N_DECL) {
+        if (ne[node] >= 0) {
+            gen_expr(ne[node]);
+            return emsl("    sw a0, ", slot_off(nc[node]));
+        }
+        return 0;
+    }
+    if (k == N_IF) {
+        lab_else = lab_new(1);
+        lab_end = lab_new(2);
+        gen_expr(na[node]);
+        lab_beq(lab_else);
+        gen_stmt(nb[node]);
+        lab_jump(lab_end);
+        lab_here(lab_else);
+        if (nc[node] >= 0) {
+            gen_stmt(nc[node]);
+        }
+        lab_here(lab_end);
+        return 0;
+    }
+    if (k == N_WHILE) {
+        lab_top = lab_new(3);
+        lab_end = lab_new(4);
+        lab_here(lab_top);
+        gen_expr(na[node]);
+        lab_beq(lab_end);
+        brk[nloop] = lab_end;
+        conn[nloop] = lab_top;
+        nloop = nloop + 1;
+        gen_stmt(nb[node]);
+        nloop = nloop - 1;
+        lab_jump(lab_top);
+        lab_here(lab_end);
+        return 0;
+    }
+    if (k == N_RETURN) {
+        if (na[node] < 0) {
+            em("    li a0, 0");
+        } else {
+            gen_expr(na[node]);
+        }
+        return restore();
+    }
+    if (k == N_BREAK) {
+        if (nloop == 0) {
+            die("break outside of a loop");
+        }
+        return lab_jump(brk[nloop - 1]);
+    }
+    if (k == N_CONTINUE) {
+        if (nloop == 0) {
+            die("continue outside of a loop");
+        }
+        return lab_jump(conn[nloop - 1]);
+    }
+    if (k == N_ASSIGN) {
+        if (nk[na[node]] == N_IDENT) {
+            gen_expr(nb[node]);
+            t = na[node];
+            if (nb[t] == S_GLOBAL) {
+                emt("    la t0, ", gn[nc[t]]);
+                return em("    sw a0, 0(t0)");
+            }
+            return emsl("    sw a0, ", slot_off(nc[t]));
+        }
+        sz = elem_size(na[na[node]]);
+        gen_expr(na[na[node]]);
+        push_a0();
+        gen_expr(nb[na[node]]);
+        if (sz == 4) {
+            em("    slli a0, a0, 2");
+        }
+        push_a0();
+        gen_expr(nb[node]);
+        em("    lw t1, 0(sp)");
+        em("    addi sp, sp, 4");
+        em("    lw t0, 0(sp)");
+        em("    addi sp, sp, 4");
+        em("    add t0, t0, t1");
+        if (sz == 1) {
+            return em("    sb a0, 0(t0)");
+        }
+        return em("    sw a0, 0(t0)");
+    }
+    if (k == N_EXPR) {
+        return gen_expr(na[node]);
+    }
+    die("unsupported statement");
+    return 0;
+}
+
+int gen_function(int node) {
+    int p;
+    int n;
+    cfun = node;
+    putglob(na[node]);
+    putname(na[node]);
+    em("    addi sp, sp, -8");
+    em("    sw ra, 4(sp)");
+    em("    sw s0, 0(sp)");
+    em("    mv s0, sp");
+    emn("    addi sp, sp, -", FRAME);
+    n = 0;
+    p = nc[node];
+    while (p >= 0) {
+        putzs("    sw ");
+        reg_name(arg_reg(n));
+        putzs(", ");
+        putint(slot_off(n));
+        putzs("(s0)");
+        putnl();
+        n = n + 1;
+        p = nf[p];
+    }
+    gen_stmt(nd[node]);
+    em("    li a0, 0");
+    return restore();
+}
+
+int gen_global_scalar(int i) {
+    em("    .align 2");
+    putglob(gn[i]);
+    putname(gn[i]);
+    return emn("    .word ", gin[i]);
+}
+
+int gen_global_array(int i) {
+    em("    .align 2");
+    putglob(gn[i]);
+    putname(gn[i]);
+    q1 = gne[i];
+    if (gby[i] == 0) {
+        q1 = gne[i] * 4;
+    }
+    return emn("    .space ", q1);
+}
+
+int gen_strings() {
+    int i;
+    if (nstr == 0) {
+        return 0;
+    }
+    em("    .section .rodata");
+    i = 0;
+    while (i < nstr) {
+        putlab(i);
+        putzs("    .asciz ");
+        putb(34);
+        putasc(strt[i]);
+        putb(34);
+        putnl();
+        i = i + 1;
+    }
+    return 0;
+}
+
+int gen_all(int prog) {
+    int f;
+    int i;
+    rt_load();
+    emit_rt(0, rt_hdr_end);
+    putnl();
+    f = nb[prog];
+    while (f >= 0) {
+        gen_function(f);
+        putnl();
+        f = nf[f];
+    }
+    emit_rt(rt_hdr_end, rt_body_end);
+    gen_strings();
+    i = 0;
+    q1 = 0;
+    while (i < nglob) {
+        if (gne[i] == 0) {
+            q1 = q1 + 1;
+        }
+        i = i + 1;
+    }
+    if (q1 > 0) {
+        em("    .section .data");
+        i = 0;
+        while (i < nglob) {
+            if (gne[i] == 0) {
+                gen_global_scalar(i);
+            }
+            i = i + 1;
+        }
+    }
+    i = 0;
+    q2 = 0;
+    while (i < nglob) {
+        if (gne[i] > 0) {
+            q2 = q2 + 1;
+        }
+        i = i + 1;
+    }
+    if (q2 > 0) {
+        em("    .section .bss");
+        i = 0;
+        while (i < nglob) {
+            if (gne[i] > 0) {
+                gen_global_array(i);
+            }
+            i = i + 1;
+        }
+    }
+    emit_rt(rt_body_end, RTCHUNKS);
+    return 0;
+}
+
+int read_all() {
+    int c;
+    int n;
+    n = 0;
+    c = getc();
+    while (c != 0) {
+        if (n >= MAX_SRC - 2) {
+            die("source file too large");
+        }
+        src[n] = c;
+        n = n + 1;
+        c = getc();
+    }
+    src[n] = 0;
+    srcn = n;
+    return 0;
+}
+
+int collect_strings() {
+    int i;
+    i = 0;
+    while (i < ntok) {
+        if (tk[i] == TK_STR) {
+            strt[nstr] = i;
+            nstr = nstr + 1;
+            tval[i] = nstr - 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+int main() {
+    int prog;
+    read_all();
+    lex();
+    prog = parse_program();
+    collect_strings();
+    sem_run(prog);
+    gen_all(prog);
+    flush();
+    return 0;
+}

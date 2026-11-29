@@ -1,0 +1,304 @@
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+from zlang import ZLangError
+from zlang.codegen import generate
+from zlang.driver import (
+    EMULATOR,
+    assemble_source,
+    build_program,
+    default_linker_script,
+    link_object,
+    objcopy_binary,
+    read_source,
+    write_text,
+)
+from zlang.lexer import tokenize
+from zlang.parser import parse
+from zlang.semantic import resolve
+
+PROGRAMS = ROOT / "tests" / "programs"
+EXPECTED = ROOT / "tests" / "expected"
+BUILD = ROOT / "build" / "test_zlang"
+COMPILER_SOURCE = ROOT / "src" / "zcc.z"
+MAX_STEPS = "900000000"
+
+
+def ensure(path):
+    if not path.is_dir():
+        path.mkdir(parents=True)
+    return path
+
+
+def emulator_run(binary, stdin_path=None, steps="100000000"):
+    command = [EMULATOR, "--max-steps", steps]
+    if stdin_path is not None:
+        command.extend(["--input", str(stdin_path)])
+    command.append(str(binary))
+    return subprocess.run(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=3600,
+    )
+
+
+def assemble_and_link(assembly_path, directory, stem):
+    ensure(directory)
+    object_path = directory / (stem + ".o")
+    elf_path = directory / (stem + ".elf")
+    binary_path = directory / (stem + ".bin")
+    assemble_source(str(assembly_path), str(object_path))
+    script = default_linker_script(str(directory))
+    link_object(str(object_path), str(elf_path), script)
+    objcopy_binary(str(elf_path), str(binary_path))
+    return binary_path
+
+
+class LexerTest(unittest.TestCase):
+    def test_keywords(self):
+        tokens = tokenize("int byte if else while return break continue print putc getc exit")
+        self.assertEqual([token.kind for token in tokens[:-1]], ["keyword"] * 12)
+
+    def test_identifier_and_number(self):
+        tokens = tokenize("value_1 0 4096")
+        self.assertEqual([token.kind for token in tokens[:-1]], ["ident", "number", "number"])
+        self.assertEqual([token.value for token in tokens[:-1]], ["value_1", 0, 4096])
+
+    def test_operator_table(self):
+        tokens = tokenize("= ( ) { } [ ] ; , + - * / % ! < <= > >= == != && ||")
+        values = [token.value for token in tokens[:-1]]
+        self.assertEqual(
+            values,
+            ["=", "(", ")", "{", "}", "[", "]", ";", ",", "+", "-", "*", "/", "%", "!",
+             "<", "<=", ">", ">=", "==", "!=", "&&", "||"],
+        )
+
+    def test_character_escapes(self):
+        tokens = tokenize(r"'a' '\n' '\t' '\0' '\\'")
+        values = [token.value for token in tokens[:-1]]
+        self.assertEqual(values, [97, 10, 9, 0, 92])
+
+    def test_string_span_excludes_quotes(self):
+        tokens = tokenize('"abc"')
+        self.assertEqual(tokens[0].kind, "string")
+        self.assertEqual(tokens[0].value, "abc")
+
+    def test_line_and_column(self):
+        tokens = tokenize("int a;\n  int b;")
+        target = [token for token in tokens if token.value == "b"][0]
+        self.assertEqual((target.line, target.column), (2, 7))
+
+    def test_comments_rejected(self):
+        for source in ("// x", "/* x */"):
+            with self.assertRaises(ZLangError):
+                tokenize(source)
+
+    def test_bitwise_rejected(self):
+        for source in ("1 & 2", "1 | 2"):
+            with self.assertRaises(ZLangError):
+                tokenize(source)
+
+    def test_unterminated_constructs(self):
+        for source in ('"abc', "'a", "2147483648"):
+            with self.assertRaises(ZLangError):
+                tokenize(source)
+
+
+class ParserTest(unittest.TestCase):
+    def test_arithmetic_precedence(self):
+        program = parse("int main() { return 1 + 2 * 3; }")
+        value = program.functions[0].body.statements[0].value
+        self.assertEqual(value.operator, "+")
+        self.assertEqual(value.right.operator, "*")
+
+    def test_comparison_binds_tighter_than_and(self):
+        program = parse("int main() { return 1 < 2 && 3 < 4; }")
+        value = program.functions[0].body.statements[0].value
+        self.assertEqual(value.operator, "&&")
+        self.assertEqual(value.left.operator, "<")
+
+    def test_right_associative_unary(self):
+        program = parse("int main() { return - - 3; }")
+        value = program.functions[0].body.statements[0].value
+        self.assertEqual(value.operator, "-")
+        self.assertEqual(value.operand.operator, "-")
+
+    def test_dangling_else(self):
+        source = "int main() { if (1) if (2) return 1; else return 2; return 0; }"
+        outer = parse(source).functions[0].body.statements[0]
+        self.assertIsNone(outer.else_branch)
+        self.assertIsNotNone(outer.then_branch.else_branch)
+
+    def test_globals_and_arrays(self):
+        program = parse("int g = 5; int t[4]; byte b[8]; int main() { return 0; }")
+        self.assertEqual(program.globals[0].initializer, 5)
+        self.assertEqual(program.globals[1].element_count, 4)
+        self.assertTrue(program.globals[2].is_byte)
+
+    def test_chained_assignment_rejected(self):
+        with self.assertRaises(ZLangError):
+            parse("int main() { int a; int b; a = b = 1; return 0; }")
+
+    def test_missing_semicolon(self):
+        with self.assertRaises(ZLangError):
+            parse("int main() { return 1 }")
+
+    def test_call_and_index(self):
+        program = parse("int f(int a) { return a; } int main() { return f(1) + 2; }")
+        value = program.functions[1].body.statements[0].value
+        self.assertEqual(value.left.name, "f")
+        self.assertEqual(len(value.left.arguments), 1)
+
+
+class SemanticTest(unittest.TestCase):
+    def test_undeclared_identifier(self):
+        with self.assertRaises(ZLangError):
+            resolve(parse("int main() { return missing; }"))
+
+    def test_duplicate_local_in_same_block(self):
+        with self.assertRaises(ZLangError):
+            resolve(parse("int main() { int a; int a; return 0; }"))
+
+    def test_shadowing_across_blocks_allowed(self):
+        resolve(parse("int main() { int a; { int a; a = 1; } return 0; }"))
+
+    def test_call_arity_mismatch(self):
+        with self.assertRaises(ZLangError):
+            resolve(parse("int f(int a) { return a; } int main() { return f(); }"))
+
+    def test_undefined_function(self):
+        with self.assertRaises(ZLangError):
+            resolve(parse("int main() { return g(1); }"))
+
+    def test_array_assignment_rejected(self):
+        with self.assertRaises(ZLangError):
+            resolve(parse("int t[4]; int main() { t = 1; return 0; }"))
+
+    def test_local_slot_limit(self):
+        body = "\n".join("        int v%d;" % index for index in range(230))
+        source = "int main() {\n    while (1) {\n%s\n        return 0;\n    }\n}\n" % body
+        with self.assertRaises(ZLangError):
+            resolve(parse(source))
+
+
+class CodegenTest(unittest.TestCase):
+    def assembly(self, source):
+        return generate(resolve(parse(source)))
+
+    def test_stack_balance(self):
+        text = self.assembly("int main() { int a; a = (1 + 2) * (3 - 4); return a; }")
+        pushes = text.count("addi sp, sp, -4")
+        pops = text.count("addi sp, sp, 4")
+        self.assertEqual(pushes, pops)
+
+    def test_byte_array_uses_byte_access(self):
+        text = self.assembly("byte b[8]; int main() { b[1] = 65; return b[1]; }")
+        self.assertIn("sb a0, 0(t0)", text)
+        self.assertIn("lbu a0, 0(t0)", text)
+
+    def test_word_array_scales_index(self):
+        text = self.assembly("int t[4]; int main() { t[2] = 7; return t[2]; }")
+        self.assertIn("slli a0, a0, 2", text)
+
+    def test_no_m_extension(self):
+        text = self.assembly("int main() { return 7 * 3 / 2 % 5; }")
+        for mnemonic in ("mul ", "mulh", "div ", "divu", "rem ", "remu"):
+            self.assertNotIn(mnemonic, text)
+
+    def test_runtime_is_embedded(self):
+        text = self.assembly("int main() { return 0; }")
+        for symbol in ("_start", "__z_putc", "__z_print_int", "__z_div", "__z_rem"):
+            self.assertIn(symbol, text)
+
+    def test_labels_unique(self):
+        text = self.assembly(
+            "int main() { int i; i = 0; while (i < 3) { i = i + 1; } "
+            "while (i < 6) { i = i + 1; } return i; }")
+        labels = [line[:-1] for line in text.splitlines() if line.startswith("__z_l")]
+        self.assertEqual(len(labels), len(set(labels)))
+
+
+class ProgramTest(unittest.TestCase):
+    def check(self, name):
+        source = PROGRAMS / (name + ".z")
+        expected = (EXPECTED / (name + ".txt")).read_text(encoding="utf-8")
+        directory = ensure(BUILD / "programs" / name)
+        built = build_program(str(source), str(directory))
+        completed = emulator_run(built["binary"])
+        self.assertEqual(completed.returncode, 0,
+                         completed.stderr.decode("utf-8", errors="replace"))
+        self.assertEqual(completed.stdout.decode("utf-8", errors="replace"), expected)
+
+    def test_hello(self):
+        self.check("hello")
+
+    def test_arithmetic(self):
+        self.check("arithmetic")
+
+    def test_control(self):
+        self.check("control")
+
+    def test_arrays(self):
+        self.check("arrays")
+
+    def test_fibonacci(self):
+        self.check("fib")
+
+    def test_features(self):
+        self.check("features")
+
+
+class BootstrapTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.work = ensure(BUILD / "bootstrap")
+        cls.stage1 = build_program(str(COMPILER_SOURCE), str(ensure(cls.work / "stage1")))
+        self_out = cls.work / "zcc_self.s"
+        completed = emulator_run(cls.stage1["binary"], COMPILER_SOURCE, MAX_STEPS)
+        write_text(str(self_out), completed.stdout.decode("utf-8", errors="replace"))
+        cls.self_output = self_out
+        cls.self_returncode = completed.returncode
+
+    def test_self_compile_succeeds(self):
+        self.assertEqual(self.self_returncode, 0)
+
+    def test_self_compile_matches_stage_one(self):
+        reference = read_source(str(self.stage1["assembly"]))
+        produced = read_source(str(self.self_output))
+        self.assertEqual(len(reference), len(produced))
+        self.assertEqual(reference, produced)
+
+    def test_stage_two_compiles_fib(self):
+        stage2 = assemble_and_link(
+            self.self_output, ensure(self.work / "stage2"), "zcc2")
+        fib_source = PROGRAMS / "fib.z"
+        produced = self.work / "fib_by_stage2.s"
+        completed = emulator_run(stage2, fib_source, MAX_STEPS)
+        self.assertEqual(completed.returncode, 0)
+        write_text(str(produced), completed.stdout.decode("utf-8", errors="replace"))
+        reference = build_program(str(fib_source), str(ensure(self.work / "fib1")))
+        self.assertEqual(read_source(str(reference["assembly"])),
+                         read_source(str(produced)))
+
+    def test_stage_two_binary_matches_expected_output(self):
+        stage2 = assemble_and_link(
+            self.self_output, ensure(self.work / "stage2"), "zcc2")
+        produced = self.work / "fib_by_stage2.s"
+        if not produced.is_file():
+            step = emulator_run(stage2, PROGRAMS / "fib.z", MAX_STEPS)
+            write_text(str(produced), step.stdout.decode("utf-8", errors="replace"))
+        binary = assemble_and_link(produced, ensure(self.work / "fib2"), "fib2")
+        completed = emulator_run(binary)
+        self.assertEqual(completed.returncode, 0)
+        self.assertEqual(completed.stdout.decode("utf-8", errors="replace"), "fib(10)=55\n")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

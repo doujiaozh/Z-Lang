@@ -1,0 +1,6 @@
+acc=19
+zero
+one
+many
+short=0101
+nested=1

@@ -1,0 +1,31 @@
+int main() {
+    int i;
+    int acc;
+    acc = 0;
+    i = 0;
+    while (i < 10) {
+        i = i + 1;
+        if (i % 3 == 0) {
+            continue;
+        }
+        if (i == 8) {
+            break;
+        }
+        acc = acc + i;
+    }
+    print("acc=", acc, "\n");
+    i = 0;
+    while (i < 3) {
+        if (i == 0) {
+            print("zero\n");
+        } else if (i == 1) {
+            print("one\n");
+        } else {
+            print("many\n");
+        }
+        i = i + 1;
+    }
+    print("short=", 0 && 1, 1 && 1, 0 || 0, 2 || 0, "\n");
+    print("nested=", ((1 < 2) && (2 < 3)) || (4 < 3), "\n");
+    return 0;
+}

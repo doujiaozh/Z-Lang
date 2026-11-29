@@ -1,0 +1,332 @@
+int slot_off(int k) {
+    return 0 - 4 * (k + 1);
+}
+
+int tmp_off(int t) {
+    return 0 - (8 + 4 * t);
+}
+
+int push_a0() {
+    em("    addi sp, sp, -4");
+    return em("    sw a0, 0(sp)");
+}
+
+int pop_t0() {
+    em("    lw t0, 0(sp)");
+    return em("    addi sp, sp, 4");
+}
+
+int restore() {
+    em("    mv sp, s0");
+    em("    lw ra, 4(sp)");
+    em("    lw s0, 0(sp)");
+    em("    addi sp, sp, 8");
+    return em("    ret");
+}
+
+int elem_size(int e) {
+    int k;
+    if (e < 0) {
+        return 4;
+    }
+    k = nk[e];
+    if (k == N_STR) {
+        return 1;
+    }
+    if (k == N_IDENT) {
+        if (nb[e] == S_GLOBAL) {
+            if (gby[nc[e]] == 1) {
+                return 1;
+            }
+            return 4;
+        }
+        if (nd[e] == 1) {
+            return 1;
+        }
+        return 4;
+    }
+    if (k == N_CALL) {
+        if (nc[e] == 1) {
+            return 1;
+        }
+        return 4;
+    }
+    return 4;
+}
+
+int arg_reg(int n) {
+    if (n == 0) {
+        return 10;
+    }
+    if (n == 1) {
+        return 11;
+    }
+    if (n == 2) {
+        return 12;
+    }
+    if (n == 3) {
+        return 13;
+    }
+    if (n == 4) {
+        return 14;
+    }
+    if (n == 5) {
+        return 15;
+    }
+    if (n == 6) {
+        return 16;
+    }
+    return 17;
+}
+
+int reg_name(int r) {
+    if (r == 10) {
+        return putzs("a0");
+    }
+    if (r == 11) {
+        return putzs("a1");
+    }
+    if (r == 12) {
+        return putzs("a2");
+    }
+    if (r == 13) {
+        return putzs("a3");
+    }
+    if (r == 14) {
+        return putzs("a4");
+    }
+    if (r == 15) {
+        return putzs("a5");
+    }
+    if (r == 16) {
+        return putzs("a6");
+    }
+    return putzs("a7");
+}
+
+int gen_call(int node) {
+    int args;
+    int n;
+    int e;
+    args = nb[node];
+    n = 0;
+    e = args;
+    while (e >= 0) {
+        gen_expr(e);
+        push_a0();
+        n = n + 1;
+        e = nf[e];
+    }
+    q1 = n - 1;
+    while (q1 >= 0) {
+        putzs("    lw ");
+        reg_name(arg_reg(q1));
+        putzs(", 0(sp)");
+        putnl();
+        em("    addi sp, sp, 4");
+        q1 = q1 - 1;
+    }
+    emt("    call ", na[node]);
+    return 0;
+}
+
+int gen_print(int node) {
+    int e;
+    int text;
+    e = na[node];
+    while (e >= 0) {
+        text = 0;
+        if (nk[e] == N_STR) {
+            text = 1;
+        }
+        if (nk[e] == N_IDENT) {
+            if (nd[e] == 1) {
+                text = 1;
+            }
+        }
+        gen_expr(e);
+        if (text == 1) {
+            em("    call __z_print_str");
+        } else {
+            em("    call __z_print_int");
+        }
+        e = nf[e];
+    }
+    return 0;
+}
+
+int gen_bin(int node) {
+    int op;
+    int lab;
+    gen_expr(na[node]);
+    push_a0();
+    gen_expr(nb[node]);
+    pop_t0();
+    op = nc[node];
+    if (op == OP_PLUS) {
+        em("    add a0, t0, a0");
+        return 0;
+    }
+    if (op == OP_MINUS) {
+        em("    sub a0, t0, a0");
+        return 0;
+    }
+    if (op == OP_STAR) {
+        em("    mv a1, a0");
+        em("    mv a0, t0");
+        em("    call __z_mul");
+        return 0;
+    }
+    if (op == OP_SLASH) {
+        em("    mv a1, a0");
+        em("    mv a0, t0");
+        em("    call __z_div");
+        return 0;
+    }
+    if (op == OP_PCT) {
+        em("    mv a1, a0");
+        em("    mv a0, t0");
+        em("    call __z_rem");
+        return 0;
+    }
+    if (op == OP_LT) {
+        em("    slt a0, t0, a0");
+        return 0;
+    }
+    if (op == OP_GT) {
+        em("    slt a0, a0, t0");
+        return 0;
+    }
+    if (op == OP_LE) {
+        em("    slt a0, a0, t0");
+        em("    xori a0, a0, 1");
+        return 0;
+    }
+    if (op == OP_GE) {
+        em("    slt a0, t0, a0");
+        em("    xori a0, a0, 1");
+        return 0;
+    }
+    if (op == OP_EQ) {
+        em("    xor a0, t0, a0");
+        em("    sltiu a0, a0, 1");
+        return 0;
+    }
+    if (op == OP_NE) {
+        em("    xor a0, t0, a0");
+        em("    sltu a0, zero, a0");
+        return 0;
+    }
+    die("unsupported binary operator");
+    return 0;
+}
+
+int gen_logical(int node) {
+    int op;
+    int lab_false;
+    int lab_end;
+    op = nc[node];
+    if (op == OP_AND) {
+        lab_false = lab_new(5);
+        lab_end = lab_new(6);
+        gen_expr(na[node]);
+        lab_beq(lab_false);
+        gen_expr(nb[node]);
+        lab_beq(lab_false);
+        em("    li a0, 1");
+        lab_jump(lab_end);
+        lab_here(lab_false);
+        em("    li a0, 0");
+        lab_here(lab_end);
+        return 0;
+    }
+    lab_false = lab_new(7);
+    lab_end = lab_new(8);
+    gen_expr(na[node]);
+    lab_bne(lab_false);
+    gen_expr(nb[node]);
+    lab_bne(lab_false);
+    em("    li a0, 0");
+    lab_jump(lab_end);
+    lab_here(lab_false);
+    em("    li a0, 1");
+    lab_here(lab_end);
+    return 0;
+}
+
+int gen_expr(int node) {
+    int k;
+    int sz;
+    int t;
+    k = nk[node];
+    if (k == N_NUM) {
+        return emn("    li a0, ", na[node]);
+    }
+    if (k == N_STR) {
+        t = na[node];
+        putzs("    la a0, __z_str_");
+        putint(tval[t]);
+        return putnl();
+    }
+    if (k == N_IDENT) {
+        if (nb[node] == S_GLOBAL) {
+            if (gne[nc[node]] > 0) {
+                emt("    la a0, ", gn[nc[node]]);
+                return 0;
+            }
+            emt("    la t0, ", gn[nc[node]]);
+            return em("    lw a0, 0(t0)");
+        }
+        return emsl("    lw a0, ", slot_off(nc[node]));
+    }
+    if (k == N_INDEX) {
+        sz = elem_size(na[node]);
+        gen_expr(na[node]);
+        push_a0();
+        gen_expr(nb[node]);
+        if (sz == 4) {
+            em("    slli a0, a0, 2");
+        }
+        pop_t0();
+        em("    add t0, t0, a0");
+        if (sz == 1) {
+            return em("    lbu a0, 0(t0)");
+        }
+        return em("    lw a0, 0(t0)");
+    }
+    if (k == N_CALL) {
+        return gen_call(node);
+    }
+    if (k == N_PRINT) {
+        return gen_print(node);
+    }
+    if (k == N_PUTC) {
+        gen_expr(na[node]);
+        return em("    call __z_putc");
+    }
+    if (k == N_GETC) {
+        return em("    call __z_getc");
+    }
+    if (k == N_EXIT) {
+        gen_expr(na[node]);
+        return em("    call __z_exit");
+    }
+    if (k == N_UNARY) {
+        gen_expr(na[node]);
+        if (nc[node] == OP_MINUS) {
+            return em("    sub a0, zero, a0");
+        }
+        return em("    sltiu a0, a0, 1");
+    }
+    if (k == N_BINARY) {
+        if (nc[node] == OP_AND) {
+            return gen_logical(node);
+        }
+        if (nc[node] == OP_OR) {
+            return gen_logical(node);
+        }
+        return gen_bin(node);
+    }
+    die("unsupported expression");
+    return 0;
+}

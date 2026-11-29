@@ -1,0 +1,13 @@
+add=5
+sub=6
+mul=42
+div=5
+mod=1
+neg=-5
+negmod=-1
+big=1000000
+chain=5
+cmp=1010
+eq=10
+unary=510
+divzero=00

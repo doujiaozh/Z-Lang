@@ -1,0 +1,380 @@
+int parse_stmt() {
+    int s;
+    int node;
+    int cond;
+    int then_node;
+    int else_node;
+    int body;
+    int value;
+    int ty;
+    int nm;
+    if (cur_op(OP_SEMI)) {
+        cp = cp + 1;
+        node = node_new(N_BLOCK);
+        na[node] = 0 - 1;
+        return node;
+    }
+    if (cur_op(OP_LB)) {
+        return parse_block();
+    }
+    if (at_type()) {
+        ty = take_type();
+        nm = need_id();
+        value = 0 - 1;
+        if (cur_op(OP_ASN)) {
+            cp = cp + 1;
+            value = parse_expr();
+        }
+        need_op(OP_SEMI);
+        node = node_new(N_DECL);
+        na[node] = nm;
+        nb[node] = ty;
+        nc[node] = 0;
+        nd[node] = 0;
+        ne[node] = value;
+        return node;
+    }
+    if (cur_kw(KW_IF)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        cond = parse_expr();
+        need_op(OP_RP);
+        then_node = parse_stmt();
+        else_node = 0 - 1;
+        if (cur_kw(KW_ELSE)) {
+            cp = cp + 1;
+            else_node = parse_stmt();
+        }
+        node = node_new(N_IF);
+        na[node] = cond;
+        nb[node] = then_node;
+        nc[node] = else_node;
+        return node;
+    }
+    if (cur_kw(KW_WHILE)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        cond = parse_expr();
+        need_op(OP_RP);
+        body = parse_stmt();
+        node = node_new(N_WHILE);
+        na[node] = cond;
+        nb[node] = body;
+        return node;
+    }
+    if (cur_kw(KW_RETURN)) {
+        cp = cp + 1;
+        if (cur_op(OP_SEMI)) {
+            cp = cp + 1;
+            node = node_new(N_RETURN);
+            na[node] = 0 - 1;
+            return node;
+        }
+        value = parse_expr();
+        need_op(OP_SEMI);
+        node = node_new(N_RETURN);
+        na[node] = value;
+        return node;
+    }
+    if (cur_kw(KW_BREAK)) {
+        cp = cp + 1;
+        need_op(OP_SEMI);
+        return node_new(N_BREAK);
+    }
+    if (cur_kw(KW_CONTINUE)) {
+        cp = cp + 1;
+        need_op(OP_SEMI);
+        return node_new(N_CONTINUE);
+    }
+    value = parse_expr();
+    if (cur_op(OP_ASN)) {
+        cp = cp + 1;
+        node = node_new(N_ASSIGN);
+        na[node] = value;
+        nb[node] = parse_expr();
+        need_op(OP_SEMI);
+        return node;
+    }
+    need_op(OP_SEMI);
+    node = node_new(N_EXPR);
+    na[node] = value;
+    return node;
+}
+
+int parse_or() {
+    int left;
+    int node;
+    left = parse_and();
+    while (cur_op(OP_OR)) {
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = OP_OR;
+        na[node] = left;
+        nb[node] = parse_and();
+        left = node;
+    }
+    return left;
+}
+
+int parse_and() {
+    int left;
+    int node;
+    left = parse_eq();
+    while (cur_op(OP_AND)) {
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = OP_AND;
+        na[node] = left;
+        nb[node] = parse_eq();
+        left = node;
+    }
+    return left;
+}
+
+int parse_eq() {
+    int left;
+    int node;
+    int op;
+    left = parse_rel();
+    while (1) {
+        if (cur_op(OP_EQ)) {
+            op = OP_EQ;
+        } else if (cur_op(OP_NE)) {
+            op = OP_NE;
+        } else {
+            break;
+        }
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = op;
+        na[node] = left;
+        nb[node] = parse_rel();
+        left = node;
+    }
+    return left;
+}
+
+int parse_rel() {
+    int left;
+    int node;
+    int op;
+    left = parse_add();
+    while (1) {
+        if (cur_op(OP_LT)) {
+            op = OP_LT;
+        } else if (cur_op(OP_LE)) {
+            op = OP_LE;
+        } else if (cur_op(OP_GT)) {
+            op = OP_GT;
+        } else if (cur_op(OP_GE)) {
+            op = OP_GE;
+        } else {
+            break;
+        }
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = op;
+        na[node] = left;
+        nb[node] = parse_add();
+        left = node;
+    }
+    return left;
+}
+
+int parse_add() {
+    int left;
+    int node;
+    int op;
+    left = parse_mul();
+    while (1) {
+        if (cur_op(OP_PLUS)) {
+            op = OP_PLUS;
+        } else if (cur_op(OP_MINUS)) {
+            op = OP_MINUS;
+        } else {
+            break;
+        }
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = op;
+        na[node] = left;
+        nb[node] = parse_mul();
+        left = node;
+    }
+    return left;
+}
+
+int parse_mul() {
+    int left;
+    int node;
+    int op;
+    left = parse_unary();
+    while (1) {
+        if (cur_op(OP_STAR)) {
+            op = OP_STAR;
+        } else if (cur_op(OP_SLASH)) {
+            op = OP_SLASH;
+        } else if (cur_op(OP_PCT)) {
+            op = OP_PCT;
+        } else {
+            break;
+        }
+        cp = cp + 1;
+        node = node_new(N_BINARY);
+        nc[node] = op;
+        na[node] = left;
+        nb[node] = parse_unary();
+        left = node;
+    }
+    return left;
+}
+
+int parse_unary() {
+    int node;
+    int op;
+    if (cur_op(OP_MINUS)) {
+        cp = cp + 1;
+        node = node_new(N_UNARY);
+        nc[node] = OP_MINUS;
+        na[node] = parse_unary();
+        return node;
+    }
+    if (cur_op(OP_BANG)) {
+        cp = cp + 1;
+        node = node_new(N_UNARY);
+        nc[node] = OP_BANG;
+        na[node] = parse_unary();
+        return node;
+    }
+    return parse_postfix();
+}
+
+int parse_args() {
+    int first;
+    int last;
+    int item;
+    first = 0 - 1;
+    last = 0 - 1;
+    if (cur_op(OP_RP)) {
+        return 0 - 1;
+    }
+    while (1) {
+        item = parse_expr();
+        if (first < 0) {
+            first = item;
+        } else {
+            nf[last] = item;
+        }
+        last = item;
+        if (!cur_op(OP_COMMA)) {
+            break;
+        }
+        cp = cp + 1;
+    }
+    return first;
+}
+
+int parse_postfix() {
+    int node;
+    int index;
+    int id;
+    int args;
+    node = parse_primary();
+    while (cur_op(OP_LK)) {
+        cp = cp + 1;
+        index = parse_expr();
+        need_op(OP_RK);
+        id = node_new(N_INDEX);
+        na[id] = node;
+        nb[id] = index;
+        node = id;
+    }
+    return node;
+}
+
+int parse_primary() {
+    int node;
+    int t;
+    int args;
+    if (tk[cp] == TK_NUM) {
+        node = node_new(N_NUM);
+        na[node] = tval[cp];
+        cp = cp + 1;
+        return node;
+    }
+    if (tk[cp] == TK_CHR) {
+        node = node_new(N_NUM);
+        na[node] = tval[cp];
+        cp = cp + 1;
+        return node;
+    }
+    if (tk[cp] == TK_STR) {
+        t = cp;
+        cp = cp + 1;
+        node = node_new(N_STR);
+        na[node] = t;
+        na[node] = t;
+        return node;
+    }
+    if (tk[cp] == TK_ID) {
+        t = cp;
+        cp = cp + 1;
+        if (cur_op(OP_LP)) {
+            cp = cp + 1;
+            args = parse_args();
+            need_op(OP_RP);
+            node = node_new(N_CALL);
+            na[node] = t;
+            nb[node] = args;
+            return node;
+        }
+        node = node_new(N_IDENT);
+        na[node] = t;
+        return node;
+    }
+    if (cur_op(OP_LP)) {
+        cp = cp + 1;
+        node = parse_expr();
+        need_op(OP_RP);
+        return node;
+    }
+    if (cur_kw(KW_PRINT)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        args = parse_args();
+        need_op(OP_RP);
+        node = node_new(N_PRINT);
+        na[node] = args;
+        return node;
+    }
+    if (cur_kw(KW_PUTC)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        args = parse_expr();
+        need_op(OP_RP);
+        node = node_new(N_PUTC);
+        na[node] = args;
+        return node;
+    }
+    if (cur_kw(KW_GETC)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        need_op(OP_RP);
+        return node_new(N_GETC);
+    }
+    if (cur_kw(KW_EXIT)) {
+        cp = cp + 1;
+        need_op(OP_LP);
+        args = parse_expr();
+        need_op(OP_RP);
+        node = node_new(N_EXIT);
+        na[node] = args;
+        return node;
+    }
+    fatal("unexpected token in an expression");
+    return 0;
+}
+
+int parse_expr() {
+    return parse_or();
+}

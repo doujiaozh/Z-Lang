@@ -1,0 +1,358 @@
+int tok_eq(int a, int b) {
+    int i;
+    if (tln[a] != tln[b]) {
+        return 0;
+    }
+    i = 0;
+    while (i < tln[a]) {
+        if (src[tst[a] + i] != src[tst[b] + i]) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+int sem_err(int t, byte msg) {
+    flush();
+    print("zlang: ", tli[t], ":", tco[t], ": ", msg, "\n");
+    exit(1);
+    return 0;
+}
+
+int find_global(int tok) {
+    int i;
+    i = 0;
+    while (i < nglob) {
+        if (tok_eq(gn[i], tok)) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+int find_func(int tok) {
+    int i;
+    i = 0;
+    while (i < nfun) {
+        if (tok_eq(fno[i], tok)) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+int sym_add(int kind, int tok, int slot, int is_byte) {
+    int i;
+    if (nsym >= MAX_SYM) {
+        sem_err(tok, "too many symbols");
+    }
+    i = nsym;
+    snm[i] = tok;
+    skd[i] = kind;
+    ssl[i] = slot;
+    sby[i] = is_byte;
+    nsym = nsym + 1;
+    return i;
+}
+
+int sym_find(int tok) {
+    int i;
+    i = nsym - 1;
+    while (i >= 0) {
+        if (tok_eq(snm[i], tok)) {
+            return i;
+        }
+        i = i - 1;
+    }
+    return 0 - 1;
+}
+
+int new_slot(int tok) {
+    int s;
+    s = nslot;
+    nslot = nslot + 1;
+    if (nslot > LOCSLOTS) {
+        sem_err(tok, "too many local slots in one function");
+    }
+    return s;
+}
+
+int sem_declare(int node) {
+    int tok;
+    int start;
+    int i;
+    int s;
+    tok = na[node];
+    start = 0;
+    if (nbl > 0) {
+        start = sbl[nbl - 1];
+    }
+    i = start;
+    while (i < nsym) {
+        if (tok_eq(snm[i], tok)) {
+            sem_err(tok, "duplicate local name");
+        }
+        i = i + 1;
+    }
+    s = new_slot(tok);
+    sym_add(S_LOCAL, tok, s, nb[node]);
+    nc[node] = s;
+    return 0;
+}
+
+int sem_block(int node) {
+    int start;
+    int keep;
+    int s;
+    start = nsym;
+    keep = nslot;
+    if (nbl >= 24) {
+        die("blocks nested too deeply");
+    }
+    sbl[nbl] = start;
+    nbl = nbl + 1;
+    s = na[node];
+    while (s >= 0) {
+        sem_stmt(s);
+        s = nf[s];
+    }
+    nbl = nbl - 1;
+    nsym = start;
+    nslot = keep;
+    return 0;
+}
+
+int sem_stmt(int node) {
+    int k;
+    int s;
+    k = nk[node];
+    if (k == N_BLOCK) {
+        return sem_block(node);
+    }
+    if (k == N_DECL) {
+        if (ne[node] >= 0) {
+            sem_expr(ne[node]);
+        }
+        return sem_declare(node);
+    }
+    if (k == N_IF) {
+        sem_expr(na[node]);
+        sem_stmt(nb[node]);
+        if (nc[node] >= 0) {
+            sem_stmt(nc[node]);
+        }
+        return 0;
+    }
+    if (k == N_WHILE) {
+        sem_expr(na[node]);
+        return sem_stmt(nb[node]);
+    }
+    if (k == N_RETURN) {
+        if (na[node] >= 0) {
+            sem_expr(na[node]);
+        }
+        return 0;
+    }
+    if (k == N_BREAK) {
+        return 0;
+    }
+    if (k == N_CONTINUE) {
+        return 0;
+    }
+    if (k == N_ASSIGN) {
+        sem_lvalue(na[node]);
+        return sem_expr(nb[node]);
+    }
+    if (k == N_EXPR) {
+        return sem_expr(na[node]);
+    }
+    die("unsupported statement");
+    return 0;
+}
+
+int sem_lvalue(int node) {
+    int k;
+    int sym;
+    int g;
+    int tok;
+    k = nk[node];
+    if (k == N_IDENT) {
+        tok = na[node];
+        sym = sym_find(tok);
+        if (sym >= 0) {
+            nb[node] = skd[sym];
+            nc[node] = ssl[sym];
+            nd[node] = sby[sym];
+            return 0;
+        }
+        g = find_global(tok);
+        if (g < 0) {
+            sem_err(tok, "use of an undeclared name");
+        }
+        if (gne[g] > 0) {
+            sem_err(tok, "cannot assign to an array");
+        }
+        nb[node] = S_GLOBAL;
+        nc[node] = g;
+        nd[node] = gby[g];
+        return 0;
+    }
+    if (k == N_INDEX) {
+        sem_expr(na[node]);
+        return sem_expr(nb[node]);
+    }
+    sem_err(0, "invalid assignment target");
+    return 0;
+}
+
+int sem_expr(int node) {
+    int k;
+    int sym;
+    int g;
+    int tok;
+    int f;
+    int cnt;
+    int s;
+    k = nk[node];
+    if (k == N_NUM) {
+        return 0;
+    }
+    if (k == N_STR) {
+        return 0;
+    }
+    if (k == N_IDENT) {
+        tok = na[node];
+        sym = sym_find(tok);
+        if (sym >= 0) {
+            nb[node] = skd[sym];
+            nc[node] = ssl[sym];
+            nd[node] = sby[sym];
+            return 0;
+        }
+        g = find_global(tok);
+        if (g < 0) {
+            sem_err(tok, "use of an undeclared name");
+        }
+        nb[node] = S_GLOBAL;
+        nc[node] = g;
+        nd[node] = gby[g];
+        return 0;
+    }
+    if (k == N_INDEX) {
+        sem_expr(na[node]);
+        return sem_expr(nb[node]);
+    }
+    if (k == N_CALL) {
+        tok = na[node];
+        f = find_func(tok);
+        if (f < 0) {
+            sem_err(tok, "call to an undefined function");
+        }
+        cnt = 0;
+        s = nb[node];
+        while (s >= 0) {
+            sem_expr(s);
+            cnt = cnt + 1;
+            s = nf[s];
+        }
+        if (cnt != fpn[f]) {
+            sem_err(tok, "wrong number of arguments");
+        }
+        nc[node] = fby[f];
+        return 0;
+    }
+    if (k == N_PRINT) {
+        s = na[node];
+        while (s >= 0) {
+            sem_expr(s);
+            s = nf[s];
+        }
+        return 0;
+    }
+    if (k == N_PUTC) {
+        return sem_expr(na[node]);
+    }
+    if (k == N_GETC) {
+        return 0;
+    }
+    if (k == N_EXIT) {
+        return sem_expr(na[node]);
+    }
+    if (k == N_UNARY) {
+        return sem_expr(na[node]);
+    }
+    if (k == N_BINARY) {
+        sem_expr(na[node]);
+        return sem_expr(nb[node]);
+    }
+    die("unsupported expression");
+    return 0;
+}
+
+int sem_function(int node) {
+    int p;
+    int tok;
+    cfun = node;
+    nsym = 0;
+    nbl = 0;
+    nslot = 0;
+    p = nc[node];
+    while (p >= 0) {
+        tok = na[p];
+        sym_add(S_PARAM, tok, new_slot(tok), nb[p]);
+        p = nf[p];
+    }
+    return sem_block(nd[node]);
+}
+
+int sem_run(int prog) {
+    int g;
+    int f;
+    int p;
+    int cnt;
+    int dup;
+    g = na[prog];
+    while (g >= 0) {
+        nglob = nglob + 1;
+        if (nglob > MAX_GLOBAL) {
+            sem_err(na[g], "too many globals");
+        }
+        gn[nglob - 1] = na[g];
+        gl[nglob - 1] = 0;
+        gby[nglob - 1] = nb[g];
+        gne[nglob - 1] = nc[g];
+        gin[nglob - 1] = nd[g];
+        g = nf[g];
+    }
+    f = nb[prog];
+    while (f >= 0) {
+        nfun = nfun + 1;
+        if (nfun > MAX_FUNC) {
+            sem_err(na[f], "too many functions");
+        }
+        fno[nfun - 1] = na[f];
+        fby[nfun - 1] = nb[f];
+        fbd[nfun - 1] = nd[f];
+        fpr[nfun - 1] = nc[f];
+        cnt = 0;
+        p = nc[f];
+        while (p >= 0) {
+            cnt = cnt + 1;
+            p = nf[p];
+        }
+        fpn[nfun - 1] = cnt;
+        if (cnt > 8) {
+            sem_err(na[f], "too many parameters");
+        }
+        f = nf[f];
+    }
+    f = nb[prog];
+    while (f >= 0) {
+        sem_function(f);
+        f = nf[f];
+    }
+    return 0;
+}

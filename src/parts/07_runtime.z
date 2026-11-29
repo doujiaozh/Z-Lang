@@ -1,0 +1,42 @@
+int RTCHUNKS = 12;
+
+int rt_hdr_end = 1;
+
+int rt_body_end = 11;
+
+int rtptr[20];
+
+int zstrlen(byte s) {
+    int i;
+    i = 0;
+    while (s[i] != 0) {
+        i = i + 1;
+    }
+    return i;
+}
+
+int rt_load() {
+    rtptr[0] = "    .option norelax\n    .section .text\n    .globl _start\n_start:\n    li t0, 0x3ffff0\n    mv sp, t0\n    call main\n    call __z_exit\n";
+    rtptr[1] = "__z_exit:\n    addi sp, sp, -8\n    sw ra, 4(sp)\n    sw a0, 0(sp)\n    call __z_flush\n    lw a0, 0(sp)\n    li a7, 93\n    ecall\n    ret\n__z_flush:\n    la t1, __z_buffer_len\n    lw a2, 0(t1)\n    beq a2, zero, __z_flush_done\n    li a0, 1\n    la a1, __z_buffer\n    li a7, 64\n    ecall\n    la t1, __z_buffer_len\n    sw zero, 0(t1)\n__z_flush_done:\n    ret\n__z_putc:\n    la t0, __z_buffer\n    la t1, __z_buffer_len\n    lw t2, 0(t1)\n    add t0, t0, t2\n    sb a0, 0(t0)\n    addi t2, t2, 1\n";
+    rtptr[2] = "    sw t2, 0(t1)\n    li t3, 4096\n    blt t2, t3, __z_putc_done\n    addi sp, sp, -8\n    sw ra, 4(sp)\n    call __z_flush\n    lw ra, 4(sp)\n    addi sp, sp, 8\n__z_putc_done:\n    ret\n__z_getc:\n    li t0, 0x10000000\n    lbu a0, 0(t0)\n    ret\n__z_print_str:\n    addi sp, sp, -16\n    sw ra, 12(sp)\n    sw s0, 8(sp)\n    addi s0, sp, 16\n    sw a0, -12(s0)\n__z_ps_loop:\n    lw t0, -12(s0)\n    lbu a0, 0(t0)\n    beq a0, zero, __z_ps_done\n    addi t0, t0, 1\n    sw t0, -12(s0)\n";
+    rtptr[3] = "    call __z_putc\n    j __z_ps_loop\n__z_ps_done:\n    lw ra, 12(sp)\n    lw s0, 8(sp)\n    addi sp, sp, 16\n    ret\n__z_print_int:\n    addi sp, sp, -32\n    sw ra, 28(sp)\n    sw s0, 24(sp)\n    addi s0, sp, 32\n    sw a0, -12(s0)\n    bge a0, zero, __z_pi_mag\n    li a0, 45\n    call __z_putc\n    lw t0, -12(s0)\n    sub t0, zero, t0\n    sw t0, -12(s0)\n__z_pi_mag:\n    lw t0, -12(s0)\n    bne t0, zero, __z_pi_digits\n    li a0, 48\n    call __z_putc\n    j __z_pi_done\n__z_pi_digits:\n";
+    rtptr[4] = "    sw zero, -16(s0)\n__z_pi_loop:\n    lw a0, -12(s0)\n    li a1, 10\n    call __z_rem\n    addi a0, a0, 48\n    lw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n    sb a0, 0(t1)\n    addi t0, t0, 1\n    sw t0, -16(s0)\n    lw a0, -12(s0)\n    li a1, 10\n    call __z_div\n    sw a0, -12(s0)\n    bne a0, zero, __z_pi_loop\n__z_pi_emit:\n    lw t0, -16(s0)\n    beq t0, zero, __z_pi_done\n    addi t0, t0, -1\n    sw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n";
+    rtptr[5] = "    lbu a0, 0(t1)\n    call __z_putc\n    j __z_pi_emit\n__z_pi_done:\n    lw ra, 28(sp)\n    lw s0, 24(sp)\n    addi sp, sp, 32\n    ret\n__z_mul:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_mul_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_mul_rhs:\n    bge a1, zero, __z_mul_ready\n    sub a1, zero, a1\n";
+    rtptr[6] = "    lw t0, -20(s0)\n    xori t0, t0, 1\n    sw t0, -20(s0)\n__z_mul_ready:\n    li t2, 0\n    li t3, 32\n__z_mul_loop:\n    andi t4, a1, 1\n    beq t4, zero, __z_mul_skip\n    add t2, t2, a0\n__z_mul_skip:\n    slli a0, a0, 1\n    srli a1, a1, 1\n    addi t3, t3, -1\n    bne t3, zero, __z_mul_loop\n    lw t0, -20(s0)\n    beq t0, zero, __z_mul_done\n    sub t2, zero, t2\n__z_mul_done:\n    mv a0, t2\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_udiv:\n";
+    rtptr[7] = "    beq a1, zero, __z_udiv_zero\n    li t3, 0\n    li t4, 32\n    li t0, 0\n__z_udiv_loop:\n    slli t0, t0, 1\n    srli t5, a0, 31\n    or t0, t0, t5\n    slli a0, a0, 1\n    slli t3, t3, 1\n    bltu t0, a1, __z_udiv_skip\n    sub t0, t0, a1\n    ori t3, t3, 1\n__z_udiv_skip:\n    addi t4, t4, -1\n    bne t4, zero, __z_udiv_loop\n    mv a1, t0\n    mv a0, t3\n    ret\n__z_udiv_zero:\n    li a0, 0\n    li a1, 0\n    ret\n__z_div:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n";
+    rtptr[8] = "    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_div_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_div_rhs:\n    bge a1, zero, __z_div_ready\n    sub a1, zero, a1\n    lw t0, -20(s0)\n    xori t0, t0, 1\n    sw t0, -20(s0)\n__z_div_ready:\n    beq a1, zero, __z_div_zero\n    call __z_udiv\n    lw t0, -20(s0)\n    beq t0, zero, __z_div_done\n    sub a0, zero, a0\n__z_div_done:\n";
+    rtptr[9] = "    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_div_zero:\n    li a0, 0\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_rem:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_rem_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_rem_rhs:\n    bge a1, zero, __z_rem_ready\n";
+    rtptr[10] = "    sub a1, zero, a1\n__z_rem_ready:\n    beq a1, zero, __z_rem_zero\n    call __z_udiv\n    mv a0, a1\n    lw t0, -20(s0)\n    beq t0, zero, __z_rem_done\n    sub a0, zero, a0\n__z_rem_done:\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_rem_zero:\n    li a0, 0\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n";
+    rtptr[11] = "    .section .bss\n    .align 2\n__z_buffer:\n    .space 4096\n__z_buffer_len:\n    .space 4\n__z_digit_stack:\n    .space 16\n";
+    return 0;
+}
+
+int emit_rt(int from, int to) {
+    int i;
+    i = from;
+    while (i < to) {
+        putzs(rtptr[i]);
+        i = i + 1;
+    }
+    return 0;
+}
