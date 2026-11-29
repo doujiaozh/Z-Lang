@@ -10,13 +10,13 @@ sys.path.insert(0, str(ROOT))
 from zlang import ZLangError
 from zlang.codegen import generate
 from zlang.driver import (
-    EMULATOR,
     assemble_source,
     build_program,
     default_linker_script,
     link_object,
     objcopy_binary,
     read_source,
+    require_emulator,
     write_text,
 )
 from zlang.lexer import tokenize
@@ -37,7 +37,7 @@ def ensure(path):
 
 
 def emulator_run(binary, stdin_path=None, steps="100000000"):
-    command = [EMULATOR, "--max-steps", steps]
+    command = [require_emulator(), "--max-steps", steps]
     if stdin_path is not None:
         command.extend(["--input", str(stdin_path)])
     command.append(str(binary))

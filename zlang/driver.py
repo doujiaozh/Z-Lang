@@ -1,106 +1,269 @@
 """Compilation driver for Z-Lang.
 
-compile_source performs the whole front end plus code generation, compile_file
-writes the assembly to disk, and the toolchain helpers shell out to the local
-riscv32-unknown-elf binutils.
+This module is the only place in the project that knows how to locate external
+programs, and it never assumes a particular machine layout.  A tool is looked
+up in the following order:
+
+1. ``RISCV_TOOLCHAIN_PATH`` -- the toolchain root directory (its ``bin``
+   subdirectory is searched as well);
+2. ``ZLANG_RISCV_BIN`` -- legacy alias for a toolchain ``bin`` directory;
+3. ``PATH`` -- via :func:`shutil.which`, including the well known GNU
+   tool prefixes (``riscv64-unknown-elf-``, ``riscv-none-elf-``, ...).
+
+The RISC-V emulator is resolved from ``ZLANG_EMULATOR`` and then from ``PATH``.
+When a program cannot be found, :class:`ToolNotFoundError` is raised with a
+message that names the environment variables able to fix the problem.
 """
+
+from __future__ import annotations
 
 import os
 import shutil
 import subprocess
+from typing import Dict, List, Optional, Sequence, Tuple, TypedDict, Union
 
-from .errors import ZLangError
+from .errors import ToolNotFoundError, ZLangError
 from .parser import parse
 from .semantic import resolve
 from .codegen import generate
 from . import ast
 
+PathLike = Union[str, "os.PathLike[str]"]
+
 Z_SUFFIX = ".z"
 
 ASM_SUFFIX = ".s"
 
-TOOLCHAIN_BIN = os.environ.get(
-    "ZLANG_RISCV_BIN",
-    r"D:\Code\.toolchains\riscv32\mingw64\bin",
-)
+OBJ_SUFFIX = ".o"
 
-EMULATOR = os.environ.get(
-    "ZLANG_EMULATOR",
-    r"D:\Code\RISC-V-Emu\build\rv32emu.exe",
-)
+ELF_SUFFIX = ".elf"
+
+BIN_SUFFIX = ".bin"
+
+LINKER_SCRIPT_NAME = "zlang.ld"
 
 MARCH = "rv32i"
 
 MABI = "ilp32"
 
-TOOL_PREFIX = "riscv32-unknown-elf-"
+TARGET_PREFIX = "riscv32-unknown-elf-"
 
-FALLBACK_PREFIXES = ("riscv64-unknown-elf-", "riscv-none-elf-")
+TOOL_PREFIX = TARGET_PREFIX
+
+FALLBACK_PREFIXES: Tuple[str, ...] = (
+    "riscv64-unknown-elf-",
+    "riscv-none-elf-",
+    "riscv32-elf-",
+)
+
+TOOLCHAIN_PATH_ENV = "RISCV_TOOLCHAIN_PATH"
+
+LEGACY_TOOLCHAIN_BIN_ENV = "ZLANG_RISCV_BIN"
+
+EMULATOR_ENV = "ZLANG_EMULATOR"
+
+EMULATOR_NAMES: Tuple[str, ...] = ("rv32emu", "rv32emu.exe", "riscv32-emu")
 
 
-def tool_path(name):
-    candidate = os.path.join(TOOLCHAIN_BIN, name)
-    if os.path.isfile(candidate):
-        return candidate
-    if not candidate.endswith(".exe") and os.path.isfile(candidate + ".exe"):
-        return candidate + ".exe"
-    found = shutil.which(name)
-    if found:
-        return found
+class BuildResult(TypedDict):
+    """Artifacts produced by :func:`build_program`."""
+
+    source: str
+    assembly: str
+    object: str
+    elf: Optional[str]
+    binary: Optional[str]
+
+
+class RunResult(BuildResult):
+    """A :class:`BuildResult` extended with the emulator run of the binary."""
+
+    stdout: bytes
+    stderr: bytes
+    returncode: int
+
+
+def _expand(raw: str) -> str:
+    """Expand ``~`` and environment references and return an absolute path."""
+    expanded = os.path.expanduser(os.path.expandvars(raw.strip().strip('"')))
+    return os.path.abspath(expanded)
+
+
+def toolchain_search_path() -> List[str]:
+    """Return every directory that may hold the RISC-V binutils, in order.
+
+    ``RISCV_TOOLCHAIN_PATH`` is treated as a toolchain root, so both the root
+    itself and its ``bin`` subdirectory are returned.  ``ZLANG_RISCV_BIN`` is
+    kept as a legacy alias for a directory that already points at ``bin``.
+    """
+    directories: List[str] = []
+    for variable in (TOOLCHAIN_PATH_ENV, LEGACY_TOOLCHAIN_BIN_ENV):
+        raw = os.environ.get(variable, "")
+        if not raw.strip():
+            continue
+        root = _expand(raw)
+        for candidate in (os.path.join(root, "bin"), root):
+            if candidate not in directories:
+                directories.append(candidate)
+    return directories
+
+
+def _tool_names(name: str) -> List[str]:
+    """Return ``name`` plus its prefixed fallbacks, without duplicates."""
+    names = [name]
     if name.startswith(TOOL_PREFIX):
         suffix = name[len(TOOL_PREFIX):]
         for prefix in FALLBACK_PREFIXES:
-            found = shutil.which(prefix + suffix)
-            if found:
-                return found
+            names.append(prefix + suffix)
+    return names
+
+
+def _local_variants(name: str) -> List[str]:
+    """Return the filenames to probe inside an explicit toolchain directory."""
+    variants = [name]
+    if not name.lower().endswith(".exe"):
+        variants.append(name + ".exe")
+    return variants
+
+
+def _find_in_directories(name: str, directories: Sequence[str]) -> Optional[str]:
+    """Look for ``name`` inside ``directories``, trying the prefix fallbacks."""
+    for directory in directories:
+        for candidate in _tool_names(name):
+            for variant in _local_variants(candidate):
+                path = os.path.join(directory, variant)
+                if os.path.isfile(path):
+                    return path
     return None
 
 
-def read_source(path):
+def tool_path(name: str) -> Optional[str]:
+    """Locate ``name`` and return an absolute path, or ``None`` when absent.
+
+    An explicit toolchain directory always wins over ``PATH`` so that a user
+    who pins ``RISCV_TOOLCHAIN_PATH`` gets exactly that toolchain.
+    """
+    explicit = _find_in_directories(name, toolchain_search_path())
+    if explicit is not None:
+        return explicit
+    for candidate in _tool_names(name):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return None
+
+
+def _missing_tool_message(name: str) -> str:
+    tried = ", ".join(_tool_names(name))
+    directories = toolchain_search_path()
+    where = "、".join(directories) if directories else "（未设置）"
+    return (
+        "找不到 RISC-V 工具链程序 '{name}'。\n"
+        "已尝试的程序名：{tried}\n"
+        "已尝试的工具链目录：{where}\n"
+        "请安装 RISC-V GNU 工具链，并把它的 bin 目录加入 PATH；"
+        "或者设置环境变量 {env} 指向工具链根目录"
+        "（脚本会自动查找其中的 bin 子目录）。"
+    ).format(name=name, tried=tried, where=where, env=TOOLCHAIN_PATH_ENV)
+
+
+def require_tool(name: str) -> str:
+    """Return the path of ``name`` or raise :class:`ToolNotFoundError`."""
+    found = tool_path(name)
+    if found is None:
+        raise ToolNotFoundError(_missing_tool_message(name))
+    return found
+
+
+def emulator_path() -> Optional[str]:
+    """Return the emulator executable from ``ZLANG_EMULATOR`` or ``PATH``."""
+    configured = os.environ.get(EMULATOR_ENV, "").strip()
+    if configured:
+        candidate = _expand(configured)
+        if os.path.isfile(candidate):
+            return candidate
+        if os.path.isdir(candidate):
+            for name in EMULATOR_NAMES:
+                nested = os.path.join(candidate, name)
+                if os.path.isfile(nested):
+                    return nested
+    for name in EMULATOR_NAMES:
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def require_emulator() -> str:
+    """Return the emulator executable or raise :class:`ToolNotFoundError`."""
+    found = emulator_path()
+    if found is not None:
+        return found
+    configured = os.environ.get(EMULATOR_ENV, "").strip()
+    detail = (
+        "当前 {env} 的值 '{value}' 不是一个可执行文件。".format(
+            env=EMULATOR_ENV, value=configured)
+        if configured
+        else "当前未设置 {env}。".format(env=EMULATOR_ENV)
+    )
+    raise ToolNotFoundError(
+        "找不到 RISC-V 模拟器 '{names}'。\n"
+        "{detail}\n"
+        "请把模拟器加入 PATH，或设置环境变量 {env} 指向 rv32emu 可执行文件。".format(
+            names="'、'".join(EMULATOR_NAMES), detail=detail, env=EMULATOR_ENV)
+    )
+
+
+def read_source(path: PathLike) -> str:
+    """Read a Z-Lang source or assembly file as UTF-8 without newline translation."""
     with open(path, "r", encoding="utf-8", newline="") as handle:
         return handle.read()
 
 
-def write_text(path, text):
+def write_text(path: PathLike, text: str) -> None:
+    """Write ``text`` as UTF-8 with ``\\n`` line endings, creating parents."""
     directory = os.path.dirname(os.path.abspath(path))
     if directory and not os.path.isdir(directory):
-        os.makedirs(directory)
+        os.makedirs(directory, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
 
 
-def parse_source(source, path=""):
+def parse_source(source: str, path: str = "") -> ast.Program:
+    """Parse and resolve ``source``, returning the resolved program tree."""
     program = parse(source, path)
     return resolve(program, path)
 
 
-def compile_source(source, path=""):
+def compile_source(source: str, path: str = "") -> str:
+    """Compile ``source`` to RISC-V assembly text."""
     program = parse_source(source, path)
     return generate(program, path)
 
 
-def compile_file(source_path, assembly_path=None, check=True):
+def compile_file(
+    source_path: PathLike,
+    assembly_path: Optional[PathLike] = None,
+    check: bool = True,
+) -> str:
+    """Compile a source file to assembly and optionally assemble it."""
     source = read_source(source_path)
-    assembly = compile_source(source, source_path)
+    assembly = compile_source(source, os.fspath(source_path))
     if assembly_path is None:
-        base = os.path.splitext(source_path)[0]
-        assembly_path = base + ASM_SUFFIX
+        assembly_path = os.path.splitext(os.fspath(source_path))[0] + ASM_SUFFIX
     write_text(assembly_path, assembly)
     if check:
-        assemble_source(assembly_path, os.path.splitext(assembly_path)[0] + ".o")
-    return assembly_path
+        assemble_source(
+            assembly_path,
+            os.path.splitext(os.fspath(assembly_path))[0] + OBJ_SUFFIX,
+        )
+    return os.fspath(assembly_path)
 
 
-def require_tool(name):
-    path = tool_path(name)
-    if path is None:
-        raise ZLangError("required tool '%s' was not found" % name)
-    return path
-
-
-def run_tool(command):
+def run_tool(command: Sequence[str]) -> "subprocess.CompletedProcess[bytes]":
+    """Run ``command`` and raise :class:`ZLangError` on a non-zero exit."""
     completed = subprocess.run(
-        command,
+        list(command),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -116,63 +279,100 @@ def run_tool(command):
     return completed
 
 
-def assemble_source(assembly_path, object_path=None, march=MARCH, mabi=MABI):
-    assembler = require_tool("riscv32-unknown-elf-as")
+def assemble_source(
+    assembly_path: PathLike,
+    object_path: Optional[PathLike] = None,
+    march: str = MARCH,
+    mabi: str = MABI,
+) -> str:
+    """Assemble ``assembly_path`` with the RISC-V assembler."""
+    assembler = require_tool(TARGET_PREFIX + "as")
     if object_path is None:
-        object_path = os.path.splitext(assembly_path)[0] + ".o"
+        object_path = os.path.splitext(os.fspath(assembly_path))[0] + OBJ_SUFFIX
     command = [
         assembler,
         "-march=" + march,
         "-mabi=" + mabi,
         "-mno-relax",
         "-o",
-        object_path,
-        assembly_path,
+        os.fspath(object_path),
+        os.fspath(assembly_path),
     ]
     run_tool(command)
-    return object_path
+    return os.fspath(object_path)
 
 
-def link_object(object_path, executable_path=None, draft=None):
-    linker = require_tool("riscv32-unknown-elf-ld")
+def link_object(
+    object_path: PathLike,
+    executable_path: Optional[PathLike] = None,
+    draft: Optional[PathLike] = None,
+) -> str:
+    """Link an object file into a statically located RISC-V executable."""
+    linker = require_tool(TARGET_PREFIX + "ld")
     if executable_path is None:
-        executable_path = os.path.splitext(object_path)[0] + ".elf"
+        executable_path = os.path.splitext(os.fspath(object_path))[0] + ELF_SUFFIX
+    if draft is None:
+        draft = default_linker_script(os.path.dirname(os.path.abspath(
+            os.fspath(executable_path))))
     command = [
         linker,
         "-m",
         "elf32lriscv",
         "--no-relax",
         "-T",
-        draft,
+        os.fspath(draft),
         "-o",
-        executable_path,
-        object_path,
+        os.fspath(executable_path),
+        os.fspath(object_path),
     ]
     run_tool(command)
-    return executable_path
+    return os.fspath(executable_path)
 
 
-def objcopy_binary(executable_path, binary_path=None):
-    objcopy = require_tool("riscv32-unknown-elf-objcopy")
+def objcopy_binary(
+    executable_path: PathLike,
+    binary_path: Optional[PathLike] = None,
+) -> str:
+    """Copy the loadable sections of ``executable_path`` into a raw binary."""
+    objcopy = require_tool(TARGET_PREFIX + "objcopy")
     if binary_path is None:
-        binary_path = os.path.splitext(executable_path)[0] + ".bin"
-    command = [objcopy, "-O", "binary", executable_path, binary_path]
+        binary_path = os.path.splitext(os.fspath(executable_path))[0] + BIN_SUFFIX
+    command = [
+        objcopy,
+        "-O",
+        "binary",
+        os.fspath(executable_path),
+        os.fspath(binary_path),
+    ]
     run_tool(command)
-    return binary_path
+    return os.fspath(binary_path)
 
 
-def build_program(source_path, output_dir=None, draft=None, link=True):
+def default_linker_script(directory: PathLike) -> str:
+    """Write the fixed-address linker script into ``directory`` and return it."""
+    path = os.path.join(os.fspath(directory), LINKER_SCRIPT_NAME)
+    write_text(path, LINKER_SCRIPT)
+    return path
+
+
+def build_program(
+    source_path: PathLike,
+    output_dir: Optional[PathLike] = None,
+    draft: Optional[PathLike] = None,
+    link: bool = True,
+) -> BuildResult:
+    """Compile, assemble, link and objcopy ``source_path`` into ``output_dir``."""
     if output_dir is None:
-        output_dir = os.path.dirname(os.path.abspath(source_path))
-    stem = os.path.splitext(os.path.basename(source_path))[0]
-    assembly_path = os.path.join(output_dir, stem + ASM_SUFFIX)
-    object_path = os.path.join(output_dir, stem + ".o")
-    elf_path = os.path.join(output_dir, stem + ".elf")
-    binary_path = os.path.join(output_dir, stem + ".bin")
+        output_dir = os.path.dirname(os.path.abspath(os.fspath(source_path)))
+    stem = os.path.splitext(os.path.basename(os.fspath(source_path)))[0]
+    assembly_path = os.path.join(os.fspath(output_dir), stem + ASM_SUFFIX)
+    object_path = os.path.join(os.fspath(output_dir), stem + OBJ_SUFFIX)
+    elf_path = os.path.join(os.fspath(output_dir), stem + ELF_SUFFIX)
+    binary_path = os.path.join(os.fspath(output_dir), stem + BIN_SUFFIX)
     compile_file(source_path, assembly_path, check=False)
     assemble_source(assembly_path, object_path)
-    result = {
-        "source": source_path,
+    result: BuildResult = {
+        "source": os.fspath(source_path),
         "assembly": assembly_path,
         "object": object_path,
         "elf": None,
@@ -187,6 +387,49 @@ def build_program(source_path, output_dir=None, draft=None, link=True):
     result["elf"] = elf_path
     result["binary"] = binary_path
     return result
+
+
+def run_binary(
+    binary_path: PathLike,
+    timeout: float = 60,
+    extra: Optional[Sequence[str]] = None,
+) -> "subprocess.CompletedProcess[bytes]":
+    """Run ``binary_path`` on the RISC-V emulator."""
+    command: List[str] = [require_emulator()]
+    if extra:
+        command.extend(extra)
+    command.append(os.fspath(binary_path))
+    return subprocess.run(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+    )
+
+
+def compile_and_run(
+    source_path: PathLike,
+    build_dir: Optional[PathLike] = None,
+    timeout: float = 60,
+) -> RunResult:
+    """Build ``source_path`` into ``build_dir`` and run it on the emulator."""
+    if build_dir is None:
+        build_dir = os.path.join(
+            os.path.dirname(os.path.abspath(os.fspath(source_path))), "build")
+    stem = os.path.splitext(os.path.basename(os.fspath(source_path)))[0]
+    target_dir = os.path.join(os.fspath(build_dir), stem)
+    if not os.path.isdir(target_dir):
+        os.makedirs(target_dir, exist_ok=True)
+    result = build_program(source_path, target_dir)
+    binary = result["binary"]
+    if binary is None:
+        raise ToolNotFoundError("程序未能生成可执行文件，无法运行：%s" % result["source"])
+    completed = run_binary(binary, timeout=timeout)
+    run_result: RunResult = dict(result)  # type: ignore[assignment]
+    run_result["stdout"] = completed.stdout
+    run_result["stderr"] = completed.stderr
+    run_result["returncode"] = completed.returncode
+    return run_result
 
 
 LINKER_SCRIPT = """\
@@ -217,37 +460,3 @@ SECTIONS
     }
 }
 """
-
-
-def default_linker_script(directory):
-    path = os.path.join(directory, "zlang.ld")
-    write_text(path, LINKER_SCRIPT)
-    return path
-
-
-def run_binary(binary_path, timeout=60, extra=None):
-    command = [EMULATOR]
-    if extra:
-        command.extend(extra)
-    command.append(binary_path)
-    return subprocess.run(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        timeout=timeout,
-    )
-
-
-def compile_and_run(source_path, build_dir=None, timeout=60):
-    if build_dir is None:
-        build_dir = os.path.join(os.path.dirname(os.path.abspath(source_path)), "build")
-    stem = os.path.splitext(os.path.basename(source_path))[0]
-    target_dir = os.path.join(build_dir, stem)
-    if not os.path.isdir(target_dir):
-        os.makedirs(target_dir)
-    result = build_program(source_path, target_dir)
-    completed = run_binary(result["binary"], timeout=timeout)
-    result["stdout"] = completed.stdout
-    result["stderr"] = completed.stderr
-    result["returncode"] = completed.returncode
-    return result

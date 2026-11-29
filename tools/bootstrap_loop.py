@@ -8,10 +8,9 @@ sys.path.insert(0, str(ROOT))
 
 from zlang.driver import assemble_source, build_program, default_linker_script
 from zlang.driver import link_object, objcopy_binary
-from zlang.driver import read_source, write_text
+from zlang.driver import read_source, require_emulator, write_text
 
 WORK = ROOT / "build" / "bootstrap"
-EMULATOR = os.environ.get("ZLANG_EMULATOR", r"D:\Code\RISC-V-Emu\build\rv32emu.exe")
 
 MAX_STEPS = "900000000"
 
@@ -23,7 +22,7 @@ def ensure(path):
 
 def run_zcc(binary, source, output):
     completed = subprocess.run(
-        [EMULATOR, "--max-steps", MAX_STEPS, "--input", str(source), str(binary)],
+        [require_emulator(), "--max-steps", MAX_STEPS, "--input", str(source), str(binary)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=3600,
@@ -48,6 +47,7 @@ def build_from_assembly(assembly, directory, stem):
 
 def main():
     ensure(WORK)
+    emulator = require_emulator()
     compiler_source = ROOT / "src" / "zcc.z"
     test_source = ROOT / "tests" / "programs" / "fib.z"
 
@@ -84,7 +84,7 @@ def main():
 
     fib_binary = build_from_assembly(fib_stage2_asm, WORK / "fib2", "fib2")
     completed = subprocess.run(
-        [EMULATOR, str(fib_binary)],
+        [emulator, str(fib_binary)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=120,

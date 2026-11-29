@@ -6,10 +6,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from zlang.driver import build_program, compile_source, read_source, run_binary, tool_path
+from zlang.driver import build_program, compile_source, read_source, require_emulator, run_binary, tool_path
 
 WORK = ROOT / "build" / "stage3"
-EMULATOR = os.environ.get("ZLANG_EMULATOR", r"D:\Code\RISC-V-Emu\build\rv32emu.exe")
 
 
 def ensure(path):
@@ -19,7 +18,7 @@ def ensure(path):
 
 def run_zcc(zcc_binary, source_path, output_path):
     completed = subprocess.run(
-        [EMULATOR, "--max-steps", "80000000", "--input", str(source_path), str(zcc_binary)],
+        [require_emulator(), "--max-steps", "80000000", "--input", str(source_path), str(zcc_binary)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=900,

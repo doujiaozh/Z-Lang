@@ -195,10 +195,18 @@ class ProgramTests(unittest.TestCase):
 
 class ToolchainTests(unittest.TestCase):
     def test_toolchain_present(self):
-        from zlang.driver import tool_path, EMULATOR
+        from zlang.driver import require_emulator, tool_path
 
         self.assertIsNotNone(tool_path("riscv32-unknown-elf-as"))
-        self.assertTrue(os.path.isfile(EMULATOR))
+        self.assertTrue(os.path.isfile(require_emulator()))
+
+    def test_hardcoded_drive_paths_are_gone(self):
+        markers = ("D:" + "\\", "C:" + "\\", "D:" + "/", "C:" + "/")
+        for path in (ROOT / "zlang", ROOT / "tools"):
+            for source in path.glob("*.py"):
+                text = source.read_text(encoding="utf-8")
+                for marker in markers:
+                    self.assertNotIn(marker, text, "%s contains %r" % (source, marker))
 
 
 if __name__ == "__main__":

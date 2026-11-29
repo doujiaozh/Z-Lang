@@ -1,4 +1,6 @@
 class ZLangError(Exception):
+    """Base class for every diagnostic raised by the Z-Lang toolchain."""
+
     def __init__(self, message, line=0, column=0, path=""):
         self.message = message
         self.line = line
@@ -19,3 +21,15 @@ class ZLangError(Exception):
         elif self.path:
             text = "%s: %s" % (self.path, self.message)
         return text
+
+
+class ToolNotFoundError(FileNotFoundError, ZLangError):
+    """Raised when an external toolchain program cannot be located.
+
+    It derives from :class:`FileNotFoundError` so callers that follow the
+    standard library convention keep working, and from :class:`ZLangError` so
+    the command line entry point reports it like any other Z-Lang diagnostic.
+    """
+
+    def __init__(self, message, path=""):
+        ZLangError.__init__(self, message, path=path)
