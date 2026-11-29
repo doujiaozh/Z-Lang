@@ -21,11 +21,7 @@ jobs:
           sudo apt-get install -y gcc-riscv64-unknown-elf
       - name: expose riscv tools
         run: |
-          mkdir -p toolchain/bin
-          for tool in as ld objcopy; do
-            ln -sf "$(command -v "riscv64-unknown-elf-$tool")" "toolchain/bin/riscv32-unknown-elf-$tool"
-          done
-          echo "${{ github.workspace }}/toolchain/bin" >> "$GITHUB_PATH"
+          echo "$(dirname "$(command -v riscv64-unknown-elf-as)")" >> "$GITHUB_PATH"
       - name: build emulator
         run: |
           git clone --depth 1 https://github.com/doujiaozh/RISC-V-Emu.git emu
@@ -39,6 +35,5 @@ jobs:
           emu/build/rv32emu --jit emu/tests/bin/a_ext.bin
       - name: run tests
         env:
-          ZLANG_RISCV_BIN: ${{ github.workspace }}/toolchain/bin
           ZLANG_EMULATOR: ${{ github.workspace }}/emu/build/rv32emu
         run: python test_zlang.py -v

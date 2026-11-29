@@ -33,6 +33,10 @@ MARCH = "rv32i"
 
 MABI = "ilp32"
 
+TOOL_PREFIX = "riscv32-unknown-elf-"
+
+FALLBACK_PREFIXES = ("riscv64-unknown-elf-", "riscv-none-elf-")
+
 
 def tool_path(name):
     candidate = os.path.join(TOOLCHAIN_BIN, name)
@@ -43,6 +47,12 @@ def tool_path(name):
     found = shutil.which(name)
     if found:
         return found
+    if name.startswith(TOOL_PREFIX):
+        suffix = name[len(TOOL_PREFIX):]
+        for prefix in FALLBACK_PREFIXES:
+            found = shutil.which(prefix + suffix)
+            if found:
+                return found
     return None
 
 
