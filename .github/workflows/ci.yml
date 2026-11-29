@@ -43,6 +43,9 @@ jobs:
             emu/src/jit_translate.c -o emu/build/rv32emu_dbg
           gdb -batch -ex run -ex bt -ex "info registers rip r15" --args \
             emu/build/rv32emu_dbg --jit emu/tests/bin/hello.bin || true
+      - name: trace mmio on linux
+        run: |
+          RV32_JIT_MMIOTRACE=1 emu/build/rv32emu --jit emu/tests/bin/uart.bin || true
       - name: verify emulator in both execution modes
         run: |
           python3 emu/tests/run_tests.py
