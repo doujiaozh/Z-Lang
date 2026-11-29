@@ -33,21 +33,9 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/doujiaozh/RISC-V-Emu.git emu
           make -C emu
-      - name: diagnose jit fault
+      - name: verify emulator in interpreter and jit modes
         run: |
           python3 emu/tests/build.py
-          emu/build/rv32emu --jit --stats emu/tests/bin/hello.bin; echo "plain exit=$?"
-          gcc -std=c11 -O0 -g -D__USE_MINGW_ANSI_STDIO=1 -Iemu/include \
-            emu/src/main.c emu/src/cpu.c emu/src/memory.c emu/src/jit_decode.c \
-            emu/src/jit_emit.c emu/src/jit_host.c emu/src/jit_runtime.c \
-            emu/src/jit_translate.c -o emu/build/rv32emu_dbg
-          gdb -batch -ex run -ex bt -ex "info registers rip r15" --args \
-            emu/build/rv32emu_dbg --jit emu/tests/bin/hello.bin || true
-      - name: trace mmio on linux
-        run: |
-          RV32_JIT_MMIOTRACE=1 emu/build/rv32emu --jit emu/tests/bin/uart.bin || true
-      - name: verify emulator in both execution modes
-        run: |
           python3 emu/tests/run_tests.py
       - name: run tests
         env:
