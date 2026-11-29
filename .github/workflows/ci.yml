@@ -18,11 +18,7 @@ jobs:
       - name: fetch riscv toolchain
         run: |
           sudo apt-get update -o Acquire::Retries=5
-          sudo apt-get install -y --no-install-recommends \
-            -o Acquire::Retries=5 \
-            -o Acquire::http::Timeout=60 \
-            -o Acquire::https::Timeout=60 \
-            gcc-riscv64-unknown-elf
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 gcc-riscv64-unknown-elf
       - name: expose riscv tools
         run: |
           echo "$(dirname "$(command -v riscv64-unknown-elf-as)")" >> "$GITHUB_PATH"
@@ -30,24 +26,14 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/doujiaozh/RISC-V-Emu.git emu
           make -C emu
-      - name: diagnose jit startup
-        run: |
-          emu/build/rv32emu --jit --stats emu/tests/bin/hello.bin || true
-          gcc -std=c11 -O0 -g -D__USE_MINGW_ANSI_STDIO=1 -Iemu/include \
-            emu/src/main.c emu/src/cpu.c emu/src/memory.c emu/src/jit_decode.c \
-            emu/src/jit_emit.c emu/src/jit_host.c emu/src/jit_runtime.c \
-            emu/src/jit_translate.c -o emu/build/rv32emu_dbg
-          which gdb || sudo apt-get install -y gdb
-          emu/build/rv32emu_dbg --jit emu/tests/bin/hello.bin || \
-            gdb -batch -ex run -ex bt -ex "info registers rip" --args \
-              emu/build/rv32emu_dbg --jit emu/tests/bin/hello.bin
       - name: verify emulator in both execution modes
         run: |
           python3 emu/tests/build.py
           python3 emu/tests/run_tests.py
           emu/build/rv32emu --jit emu/tests/bin/full.bin
           emu/build/rv32emu --jit emu/tests/bin/timer.bin
-          emu/build/rv32emu --jit emu/tests/bin/a_ext.bin      - name: run tests
+          emu/build/rv32emu --jit emu/tests/bin/a_ext.bin
+      - name: run tests
         env:
           ZLANG_EMULATOR: ${{ github.workspace }}/emu/build/rv32emu
         run: python test_zlang.py -v
