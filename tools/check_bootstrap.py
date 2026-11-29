@@ -1,3 +1,21 @@
+"""Compare stage one and stage two assembly for a single test program.
+
+This is the narrow version of :mod:`tools.bootstrap_loop`: it builds the stage
+two compiler, lets it compile one program, and diffs the result against the
+assembly produced by the Python stage one compiler. On a mismatch it prints the
+first differing line with a small window of context, which is usually enough to
+spot the pass that drifted.
+
+Usage:
+
+    python tools/check_bootstrap.py [program-name]
+
+``program-name`` defaults to ``hello`` and names a file under
+``tests/programs`` without the ``.z`` suffix.
+"""
+
+from __future__ import annotations
+
 import os
 import subprocess
 import sys
@@ -8,16 +26,35 @@ sys.path.insert(0, str(ROOT))
 
 from zlang.driver import build_program, compile_source, read_source, run_binary, tool_path
 
+#: Scratch directory for the comparison artifacts.
 WORK = ROOT / "build" / "stage3"
+
+#: Emulator used to run the stage two compiler.
 EMULATOR = os.environ.get("ZLANG_EMULATOR", r"D:\Code\RISC-V-Emu\build\rv32emu.exe")
 
 
-def ensure(path):
+def ensure(path: Path) -> None:
+    """Create a directory, including missing parents.
+
+    Args:
+        path: Directory that must exist.
+    """
     if not path.is_dir():
         path.mkdir(parents=True)
 
 
-def run_zcc(zcc_binary, source_path, output_path):
+def run_zcc(zcc_binary: Path, source_path: Path,
+            output_path: Path) -> "subprocess.CompletedProcess[bytes]":
+    """Run a compiler binary on one source file and save its assembly.
+
+    Args:
+        zcc_binary: Compiler image to execute.
+        source_path: Z-Lang source file passed as emulated standard input.
+        output_path: File receiving the emitted assembly bytes.
+
+    Returns:
+        The completed emulator process.
+    """
     completed = subprocess.run(
         [EMULATOR, "--max-steps", "80000000", "--input", str(source_path), str(zcc_binary)],
         stdout=subprocess.PIPE,
@@ -29,7 +66,12 @@ def run_zcc(zcc_binary, source_path, output_path):
     return completed
 
 
-def main():
+def main() -> int:
+    """Compare the two stages for one program.
+
+    Returns:
+        ``0`` when the assemblies match, ``1`` when they differ.
+    """
     ensure(WORK)
     target = sys.argv[1] if len(sys.argv) > 1 else "hello"
     source = ROOT / "tests" / "programs" / (target + ".z")

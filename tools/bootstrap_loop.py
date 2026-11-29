@@ -1,3 +1,25 @@
+"""Verify the Z-Lang bootstrap closed loop.
+
+The loop is the strongest end to end check the project has:
+
+1. build ``src/zcc.z`` with the Python stage one compiler;
+2. run that binary on its own source to get the stage two compiler assembly;
+3. require the stage two assembly to be character identical to stage one's;
+4. assemble and link the stage two assembly into a real compiler binary;
+5. let stage two compile ``tests/programs/fib.z`` and require its assembly to
+   match stage one's again;
+6. build and run that program and require the expected output.
+
+Any behavioural drift between the two implementations makes step 3 or 5 fail,
+which is why stage one code generation must stay byte stable.
+
+Run it from anywhere:
+
+    python tools/bootstrap_loop.py
+"""
+
+from __future__ import annotations
+
 import os
 import subprocess
 import sys
@@ -10,18 +32,43 @@ from zlang.driver import assemble_source, build_program, default_linker_script
 from zlang.driver import link_object, objcopy_binary
 from zlang.driver import read_source, write_text
 
+#: Scratch directory for every intermediate artifact.
 WORK = ROOT / "build" / "bootstrap"
+
+#: Emulator used to run the compiler binaries.
 EMULATOR = os.environ.get("ZLANG_EMULATOR", r"D:\Code\RISC-V-Emu\build\rv32emu.exe")
 
+#: Instruction budget granted to one self compilation run.
 MAX_STEPS = "900000000"
 
+#: Expected output of ``tests/programs/fib.z``.
+FIB_EXPECTED = "fib(10)=55\n"
 
-def ensure(path):
+
+def ensure(path: Path) -> None:
+    """Create a directory, including missing parents.
+
+    Args:
+        path: Directory that must exist.
+    """
     if not path.is_dir():
         path.mkdir(parents=True)
 
 
-def run_zcc(binary, source, output):
+def run_zcc(binary: Path, source: Path, output: Path) -> "subprocess.CompletedProcess[bytes]":
+    """Run a compiler binary on a source file and capture its assembly.
+
+    The emulator writes the compiled assembly to standard output, which is then
+    stored in ``output``.
+
+    Args:
+        binary: Compiler image to execute.
+        source: Z-Lang source file passed as emulated standard input.
+        output: File receiving the emitted assembly.
+
+    Returns:
+        The completed emulator process.
+    """
     completed = subprocess.run(
         [EMULATOR, "--max-steps", MAX_STEPS, "--input", str(source), str(binary)],
         stdout=subprocess.PIPE,
@@ -32,7 +79,17 @@ def run_zcc(binary, source, output):
     return completed
 
 
-def build_from_assembly(assembly, directory, stem):
+def build_from_assembly(assembly: Path, directory: Path, stem: str) -> Path:
+    """Assemble, link and flatten an assembly file into a runnable image.
+
+    Args:
+        assembly: Assembly file to build.
+        directory: Directory receiving the intermediate files.
+        stem: Base name for the produced files.
+
+    Returns:
+        Path of the resulting ``.bin`` image.
+    """
     ensure(directory)
     asm_path = directory / (stem + ".s")
     obj_path = directory / (stem + ".o")
@@ -46,7 +103,12 @@ def build_from_assembly(assembly, directory, stem):
     return bin_path
 
 
-def main():
+def main() -> int:
+    """Run the six bootstrap steps and report the first failure.
+
+    Returns:
+        ``0`` when the loop is closed, ``1`` when any comparison fails.
+    """
     ensure(WORK)
     compiler_source = ROOT / "src" / "zcc.z"
     test_source = ROOT / "tests" / "programs" / "fib.z"
@@ -91,7 +153,7 @@ def main():
     )
     output = completed.stdout.decode("utf-8", errors="replace")
     print("[6] fib output from stage two build:", repr(output))
-    if completed.returncode != 0 or output != "fib(10)=55\n":
+    if completed.returncode != 0 or output != FIB_EXPECTED:
         print("[6] FAIL: unexpected fib result")
         return 1
     print("[6] PASS: bootstrap closed loop verified")

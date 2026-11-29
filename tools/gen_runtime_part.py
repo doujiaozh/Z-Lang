@@ -1,15 +1,49 @@
+"""Regenerate ``src/parts/07_runtime.z`` from :mod:`zlang.runtime`.
+
+The stage two compiler has to emit the same runtime assembly as the Python
+stage one compiler, but Z-Lang string literals cannot hold more than a few
+hundred bytes of assembly each. This script therefore slices the three runtime
+blocks into chunks below :data:`LIMIT` bytes and writes the chunk table plus the
+emitter helpers the Z-Lang side uses to replay them.
+
+The script is intentionally a straight line of module level statements: running
+``python tools/gen_runtime_part.py`` rewrites the fragment, exactly as the
+bootstrap workflow expects. It must be run from the repository root because the
+output path is relative.
+
+Writes:
+    src/parts/07_runtime.z
+"""
+
+from __future__ import annotations
+
 import sys
+from typing import List, Sequence
 
 sys.path.insert(0, ".")
 
 from zlang.runtime import HEADER_LINES, RUNTIME_LINES, BSS_LINES
 
+#: Maximum number of characters a single Z-Lang string literal may carry.
 LIMIT = 480
 
+#: Number of chunk slots reserved in the generated ``rtptr`` table.
 SLOTS = 20
 
 
-def split_block(lines, limit=LIMIT):
+def split_block(lines: Sequence[str], limit: int = LIMIT) -> List[List[str]]:
+    """Split an assembly block into chunks that fit a string literal.
+
+    A chunk is closed before the line that would push it past ``limit``
+    characters, counting the newline that joins the lines.
+
+    Args:
+        lines: Assembly lines to split.
+        limit: Maximum number of characters per chunk, separator included.
+
+    Returns:
+        The chunks, each a list of assembly lines, in the original order.
+    """
     chunks = []
     current = []
     size = 0
@@ -31,6 +65,8 @@ body_chunks = split_block(list(RUNTIME_LINES))
 bss_chunks = split_block(list(BSS_LINES))
 
 all_chunks = header_chunks + body_chunks + bss_chunks
+# Guard against silently overflowing the rtptr table; the stage two compiler
+# indexes it with a fixed size array.
 assert len(all_chunks) <= SLOTS, len(all_chunks)
 
 out = []

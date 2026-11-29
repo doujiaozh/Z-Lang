@@ -3,9 +3,19 @@
 All helpers are written in base RV32I only. Multiplication, division and
 remainder are synthesised with shift/add and restoring-division loops so the
 generated image never requires the M extension.
+
+The assembly below is stored as three blocks of text: the entry header, the
+helper routines and the BSS area. :func:`header_assembly`,
+:func:`runtime_assembly` and :func:`bss_assembly` split them into lines for the
+code generator, and ``tools/gen_runtime_part.py`` reuses the same constants to
+regenerate the chunk table embedded in the stage two compiler.
 """
 
-HEADER = """\
+from __future__ import annotations
+
+from typing import Tuple
+
+HEADER: str = """\
     .option norelax
     .section .text
     .globl _start
@@ -16,7 +26,7 @@ _start:
     call __z_exit
 """
 
-RUNTIME = """\
+RUNTIME: str = """\
 __z_exit:
     addi sp, sp, -8
     sw ra, 4(sp)
@@ -268,7 +278,7 @@ __z_rem_zero:
     ret
 """
 
-BSS = """\
+BSS: str = """\
     .section .bss
     .align 2
 __z_buffer:
@@ -280,22 +290,50 @@ __z_digit_stack:
 """
 
 
-def _lines(text):
+def _lines(text: str) -> Tuple[str, ...]:
+    """Split an assembly block into instruction lines.
+
+    Args:
+        text: Raw assembly text, possibly surrounded by blank lines.
+
+    Returns:
+        One tuple entry per non leading or trailing blank line.
+    """
     return tuple(text.strip("\n").split("\n"))
 
 
-HEADER_LINES = _lines(HEADER)
-RUNTIME_LINES = _lines(RUNTIME)
-BSS_LINES = _lines(BSS)
+#: Header instructions: set up the stack, call ``main`` and exit.
+HEADER_LINES: Tuple[str, ...] = _lines(HEADER)
+
+#: Runtime helper instructions, including the ``__z_*`` entry points.
+RUNTIME_LINES: Tuple[str, ...] = _lines(RUNTIME)
+
+#: BSS declarations for the output buffer and the digit scratch area.
+BSS_LINES: Tuple[str, ...] = _lines(BSS)
 
 
-def header_assembly():
+def header_assembly() -> Tuple[str, ...]:
+    """Return the program header that initialises the stack and calls ``main``.
+
+    Returns:
+        The header instructions, one per element.
+    """
     return HEADER_LINES
 
 
-def runtime_assembly():
+def runtime_assembly() -> Tuple[str, ...]:
+    """Return the runtime helper routines appended to every program.
+
+    Returns:
+        The helper instructions, one per element.
+    """
     return RUNTIME_LINES
 
 
-def bss_assembly():
+def bss_assembly() -> Tuple[str, ...]:
+    """Return the BSS declarations for the runtime buffers.
+
+    Returns:
+        The BSS directive lines, one per element.
+    """
     return BSS_LINES
