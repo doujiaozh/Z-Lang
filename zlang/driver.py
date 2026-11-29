@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from typing import Dict, List, Optional, Sequence, Tuple, TypedDict, Union
+from typing import List, Optional, Sequence, Tuple, TypedDict, Union
 
 from .errors import ToolNotFoundError, ZLangError
 from .parser import parse
