@@ -105,15 +105,22 @@ python test_zlang.py
 | 组件 | 位置或说明 |
 | --- | --- |
 | Python | 3.8 及以上 |
-| RISC-V 工具链 | `riscv32-unknown-elf-as`、`ld`、`objcopy` |
+| RISC-V 工具链 | `riscv32-unknown-elf-as`、`ld`、`objcopy`，可在 `PATH` 中，或由 `RISCV_TOOLCHAIN_PATH` 指定 |
 | RISC-V 模拟器 | `rv32emu.exe`，支持 `--input` 与 `ecall` 风格系统调用 |
 
-路径通过环境变量覆盖：
+代码中不包含任何固定路径，外部程序按以下顺序动态查找：
+
+1. `RISCV_TOOLCHAIN_PATH`：工具链根目录，脚本会自动查找其中的 `bin` 子目录
+2. `ZLANG_RISCV_BIN`：兼容旧用法，直接指向工具链 `bin` 目录
+3. `PATH`：通过 `shutil.which()` 查找，并按 `riscv64-unknown-elf-`、`riscv-none-elf-`、`riscv32-elf-` 等前缀回退
 
 ```
-ZLANG_RISCV_BIN   工具链 bin 目录
-ZLANG_EMULATOR    模拟器可执行文件路径
+RISCV_TOOLCHAIN_PATH  工具链根目录（推荐）
+ZLANG_RISCV_BIN       工具链 bin 目录（兼容旧用法）
+ZLANG_EMULATOR        模拟器可执行文件路径（未设置时从 PATH 查找 rv32emu）
 ```
+
+缺少工具时抛出 `ToolNotFoundError`（`FileNotFoundError` 的子类），提示中会列出已尝试的程序名与目录。
 
 ## 编译约定
 
