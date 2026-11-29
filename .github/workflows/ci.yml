@@ -17,8 +17,15 @@ jobs:
           python-version: "3.11"
       - name: fetch riscv toolchain
         run: |
-          sudo apt-get update -o Acquire::Retries=5
-          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 gcc-riscv64-unknown-elf
+          for attempt in 1 2 3 4 5; do
+            sudo apt-get update -o Acquire::Retries=5 && break
+            sleep 10
+          done
+          for attempt in 1 2 3 4 5; do
+            sudo apt-get install -y --no-install-recommends gcc-riscv64-unknown-elf && break
+            sleep 20
+          done
+          command -v riscv64-unknown-elf-as
       - name: expose riscv tools
         run: |
           echo "$(dirname "$(command -v riscv64-unknown-elf-as)")" >> "$GITHUB_PATH"
