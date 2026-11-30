@@ -1,0 +1,23 @@
+int fact(int n) {
+    int acc;
+    acc = 1;
+    while (n > 1) {
+        acc = acc * n;
+        n = n - 1;
+    }
+    return acc;
+}
+
+int main() {
+    int value;
+    value = fact(7);
+    print("fact(7)=", value, "\n");
+    value = 100 / 7;
+    print("100/7=", value, "\n");
+    value = 100 % 7;
+    print("100%7=", value, "\n");
+    value = 0 - 12;
+    value = value / 5;
+    print("-12/5=", value, "\n");
+    return 0;
+}

@@ -17,7 +17,7 @@ from .errors import ZLangError
 def build_argument_parser():
     parser = argparse.ArgumentParser(
         prog="zlang",
-        description="Z-Lang stage one compiler targeting RISC-V RV32I",
+        description="Z-Lang stage one compiler targeting RISC-V RV32I with optional M extension",
     )
     parser.add_argument("source", nargs="?", help="input .z source file")
     parser.add_argument("-o", "--output", help="output assembly file")
@@ -29,6 +29,8 @@ def build_argument_parser():
     parser.add_argument("--tokens", action="store_true", help="dump the token stream")
     parser.add_argument("--ast", action="store_true", help="dump the syntax tree")
     parser.add_argument("--version", action="store_true", help="print the compiler version")
+    parser.add_argument("-m", "--m-ext", action="store_true",
+                        help="target a CPU with the RISC-V M extension (hardware multiply and divide)")
     return parser
 
 
@@ -75,7 +77,8 @@ def main(argv=None):
         if arguments.ast:
             dump_ast(source, arguments.source)
             return 0
-        assembly = compile_source(source, arguments.source)
+        m_ext = bool(getattr(arguments, "m_ext", False))
+        assembly = compile_source(source, arguments.source, m_ext=m_ext)
         if arguments.assembly_only or (arguments.output and not arguments.build_dir):
             target = arguments.output
             if target is None:
@@ -89,7 +92,7 @@ def main(argv=None):
                                      "build")
         if not os.path.isdir(build_dir):
             os.makedirs(build_dir)
-        result = build_program(arguments.source, build_dir)
+        result = build_program(arguments.source, build_dir, m_ext=m_ext)
         print("zlang: assembly %s" % result["assembly"])
         print("zlang: object   %s" % result["object"])
         print("zlang: elf      %s" % result["elf"])

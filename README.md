@@ -1,10 +1,22 @@
 # Z-Lang
 
-Z-Lang 是面向 RISC-V RV32I 的极简自举编程语言。它自带一套完整的编译器实现，能够在 RISC-V 模拟器中编译自身的源码，并用自举产生的编译器继续编译其他程序。
+Z-Lang 是面向 RISC-V RV32I 的极简自举编程语言，可选支持 M 扩展硬件乘除法。它自带一套完整的编译器实现，能够在 RISC-V 模拟器中编译自身的源码，并用自举产生的编译器继续编译其他程序。
+
+## 命令行
+
+```
+python zlangc.py tests/programs/fib.z -S -o out.s
+python zlangc.py tests/programs/m_ext.z -m --run
+```
+
+`-m` 与 `--m-ext` 等价。默认关闭，关闭时乘法、除法与取模调用 `__z_mul`、`__z_div`、`__z_rem` 运行时函数（移位加法与恢复除法实现），生成的映像只需 RV32I。开启后这三类运算直接生成 `mul`、`div`、`rem` 指令，并在汇编与链接阶段使用 `rv32im` 口径。
+
+M 扩展的硬件除法在除数为零时返回 -1，余数返回被除数。Z-Lang 在开启 M 扩展的代码生成中为除法和取模插入了零除检查：除数为零时直接产生 0，与默认运行时库的行为保持一致，因此两种模式对同一程序给出相同输出。
 
 ## 核心特征
 
-- 目标架构：RISC-V RV32I，纯基础整数指令集，不依赖 M 扩展
+- 目标架构：默认 RISC-V RV32I，纯基础整数指令集，不依赖 M 扩展
+- 可选 M 扩展：开启 `--m-ext` 后直接发射 `mul`、`div`、`rem`，汇编口径切换为 `rv32im`；默认仍使用运行时库的移位加法实现
 - 语言形态：类 C，支持整数与字节两种标量、全局数组、函数、`if`/`else`、`while`、`break`、`continue`
 - 零注释语法：语言层面不存在注释记号，源码中不会出现任何注释
 - 栈式寄存器分配：所有局部量位于固定在 `s0` 之上的栈帧槽，表达式临时量压在运算栈
@@ -19,7 +31,7 @@ Z-Lang/
     parser.py            递归下降语法分析
     ast.py               抽象语法树
     semantic.py          语义解析与栈槽分配
-    codegen.py           RV32I 代码生成
+    codegen.py           RV32I 代码生成，可选 M 扩展指令
     runtime.py           随程序一起发射的运行时汇编
     driver.py            汇编、链接、运行工具链封装
     cli.py               命令行入口
@@ -28,7 +40,7 @@ Z-Lang/
     zcc.z                阶段二编译器，Z-Lang 实现，可自举
     parts/               阶段二编译器的分片源文件
   tests/
-    programs/            Z-Lang 测试程序
+    programs/            Z-Lang 测试程序，含 m_ext.z 与 m_ext_zero.z
     expected/            期望输出
   tools/
     build_source.py      合并分片源文件为 src/zcc.z
@@ -124,7 +136,7 @@ ZLANG_EMULATOR        模拟器可执行文件路径（未设置时从 PATH 查�
 
 ## 编译约定
 
-- 汇编口径：`-march=rv32i -mabi=ilp32 -mno-relax`
+- 汇编口径：默认 `-march=rv32i -mabi=ilp32 -mno-relax`，开启 M 扩展时为 `-march=rv32im`
 - 链接地址：`.text` 起始于 `0x00000000`
 - 栈顶：`0x003ffff0`
 - 调用约定：实参置于 `a0` 至 `a7`，返回值置于 `a0`，`ra` 与 `s0` 由被调方保存

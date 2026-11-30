@@ -1,0 +1,12 @@
+int main() {
+    int zero;
+    int value;
+    zero = 0;
+    value = 42 / zero;
+    print("div0=", value, "\n");
+    value = 42 % zero;
+    print("rem0=", value, "\n");
+    value = 42 * zero;
+    print("mul0=", value, "\n");
+    return 0;
+}

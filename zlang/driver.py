@@ -43,6 +43,7 @@ BIN_SUFFIX = ".bin"
 LINKER_SCRIPT_NAME = "zlang.ld"
 
 MARCH = "rv32i"
+MARCH_M_EXT = "rv32im"
 
 MABI = "ilp32"
 
@@ -235,20 +236,21 @@ def parse_source(source: str, path: str = "") -> ast.Program:
     return resolve(program, path)
 
 
-def compile_source(source: str, path: str = "") -> str:
+def compile_source(source: str, path: str = "", m_ext: bool = False) -> str:
     """Compile ``source`` to RISC-V assembly text."""
     program = parse_source(source, path)
-    return generate(program, path)
+    return generate(program, path, m_ext=m_ext)
 
 
 def compile_file(
     source_path: PathLike,
     assembly_path: Optional[PathLike] = None,
     check: bool = True,
+    m_ext: bool = False,
 ) -> str:
     """Compile a source file to assembly and optionally assemble it."""
     source = read_source(source_path)
-    assembly = compile_source(source, os.fspath(source_path))
+    assembly = compile_source(source, os.fspath(source_path), m_ext=m_ext)
     if assembly_path is None:
         assembly_path = os.path.splitext(os.fspath(source_path))[0] + ASM_SUFFIX
     write_text(assembly_path, assembly)
@@ -360,6 +362,7 @@ def build_program(
     output_dir: Optional[PathLike] = None,
     draft: Optional[PathLike] = None,
     link: bool = True,
+    m_ext: bool = False,
 ) -> BuildResult:
     """Compile, assemble, link and objcopy ``source_path`` into ``output_dir``."""
     if output_dir is None:
@@ -369,8 +372,9 @@ def build_program(
     object_path = os.path.join(os.fspath(output_dir), stem + OBJ_SUFFIX)
     elf_path = os.path.join(os.fspath(output_dir), stem + ELF_SUFFIX)
     binary_path = os.path.join(os.fspath(output_dir), stem + BIN_SUFFIX)
-    compile_file(source_path, assembly_path, check=False)
-    assemble_source(assembly_path, object_path)
+    compile_file(source_path, assembly_path, check=False, m_ext=m_ext)
+    assemble_source(assembly_path, object_path,
+                    march=MARCH_M_EXT if m_ext else MARCH)
     result: BuildResult = {
         "source": os.fspath(source_path),
         "assembly": assembly_path,

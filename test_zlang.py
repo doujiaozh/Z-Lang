@@ -11,6 +11,7 @@ from zlang import ZLangError
 from zlang.codegen import generate
 from zlang.driver import (
     assemble_source,
+    compile_source,
     build_program,
     default_linker_script,
     link_object,
@@ -253,6 +254,76 @@ class ProgramTest(unittest.TestCase):
 
     def test_features(self):
         self.check("features")
+
+
+class MExtensionTest(unittest.TestCase):
+    def build(self, m_ext):
+        directory = ensure(BUILD / ("m_ext_" + ("on" if m_ext else "off")))
+        built = build_program(str(PROGRAMS / "m_ext.z"), str(directory), m_ext=m_ext)
+        return build_program, built, directory
+
+    def test_default_uses_runtime_helpers(self):
+        source = read_source(str(PROGRAMS / "m_ext.z"))
+        text = compile_source(source, "m_ext.z", m_ext=False)
+        self.assertNotIn("mul a0", text)
+        self.assertNotIn("div a0", text)
+        self.assertIn("call __z_mul", text)
+        self.assertIn("call __z_div", text)
+        self.assertIn("call __z_rem", text)
+
+    def test_m_ext_emits_hardware_instructions(self):
+        source = read_source(str(PROGRAMS / "m_ext.z"))
+        text = compile_source(source, "m_ext.z", m_ext=True)
+        self.assertIn("mul a0, t0, a0", text)
+        self.assertIn("div a0, t0, a0", text)
+        self.assertIn("rem a0, t0, a0", text)
+        self.assertNotIn("call __z_mul", text)
+        self.assertNotIn("call __z_div", text)
+        self.assertNotIn("call __z_rem", text)
+
+    def test_m_ext_program_output(self):
+        _, built, _ = self.build(True)
+        completed = emulator_run(built["binary"])
+        expected = (EXPECTED / "m_ext.txt").read_text(encoding="utf-8")
+        self.assertEqual(completed.returncode, 0,
+                         completed.stderr.decode("utf-8", errors="replace"))
+        self.assertEqual(completed.stdout.decode("utf-8", errors="replace"), expected)
+
+    def test_default_program_output_matches(self):
+        _, built, _ = self.build(False)
+        completed = emulator_run(built["binary"])
+        expected = (EXPECTED / "m_ext.txt").read_text(encoding="utf-8")
+        self.assertEqual(completed.returncode, 0,
+                         completed.stderr.decode("utf-8", errors="replace"))
+        self.assertEqual(completed.stdout.decode("utf-8", errors="replace"), expected)
+
+    def test_division_by_zero_is_guarded(self):
+        source = read_source(str(PROGRAMS / "m_ext.z"))
+        text = compile_source(source, "m_ext.z", m_ext=True)
+        self.assertIn("__z_mdiv_zero_", text)
+        self.assertIn("__z_mrem_zero_", text)
+
+    def test_divide_by_zero_returns_zero_on_both_paths(self):
+        expected = "div0=0\nrem0=0\nmul0=0\n"
+        for m_ext in (False, True):
+            directory = ensure(BUILD / ("m_ext_zero_" + ("on" if m_ext else "off")))
+            built = build_program(str(PROGRAMS / "m_ext_zero.z"), str(directory),
+                                  m_ext=m_ext)
+            completed = emulator_run(built["binary"])
+            self.assertEqual(completed.returncode, 0,
+                             completed.stderr.decode("utf-8", errors="replace"))
+            self.assertEqual(completed.stdout.decode("utf-8", errors="replace"), expected)
+
+    def test_cli_flag_accepted(self):
+        from zlang.cli import build_argument_parser
+
+        parser = build_argument_parser()
+        default = parser.parse_args(["input.z"])
+        self.assertFalse(default.m_ext)
+        enabled = parser.parse_args(["input.z", "--m-ext"])
+        self.assertTrue(enabled.m_ext)
+        short = parser.parse_args(["input.z", "-m"])
+        self.assertTrue(short.m_ext)
 
 
 class BootstrapTest(unittest.TestCase):

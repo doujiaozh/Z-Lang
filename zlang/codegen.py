@@ -7,7 +7,12 @@ pushed on the operand stack below the frame.
 
 from .errors import ZLangError
 from . import ast
-from .runtime import header_assembly, runtime_assembly, bss_assembly
+from .runtime import (
+    header_assembly,
+    runtime_assembly,
+    runtime_assembly_m,
+    bss_assembly,
+)
 
 ARGUMENT_REGISTERS = ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"]
 
@@ -26,10 +31,16 @@ def slot_offset(slot):
     return -4 * (slot + 1)
 
 
+M_EXT_MULTIPLY = "mul a0, t0, a0"
+M_EXT_DIVIDE = "div a0, t0, a0"
+M_EXT_REMAINDER = "rem a0, t0, a0"
+
+
 class CodeGenerator:
-    def __init__(self, program, path=""):
+    def __init__(self, program, path="", m_ext=False):
         self.program = program
         self.path = path
+        self.m_ext = m_ext
         self.lines = []
         self.label_counter = 0
         self.break_labels = []
@@ -60,7 +71,10 @@ class CodeGenerator:
         for function in self.program.functions:
             self.emit_function(function)
             self.lines.append("")
-        self.lines.extend(runtime_assembly())
+        if self.m_ext:
+            self.lines.extend(runtime_assembly_m())
+        else:
+            self.lines.extend(runtime_assembly())
         self.emit_strings()
         self.emit_globals()
         self.lines.extend(bss_assembly())
@@ -368,16 +382,41 @@ class CodeGenerator:
             self.emit("sub a0, t0, a0")
             return
         if operator == "*":
+            if self.m_ext:
+                self.emit(M_EXT_MULTIPLY)
+                return
             self.emit("mv a1, a0")
             self.emit("mv a0, t0")
             self.emit("call __z_mul")
             return
         if operator == "/":
+            if self.m_ext:
+                self.emit("bne a0, zero, __z_mdiv_%d" % self.label_counter)
+                self.emit("j __z_mdiv_zero_%d" % self.label_counter)
+                self.raw("__z_mdiv_%d:" % self.label_counter)
+                self.emit(M_EXT_DIVIDE)
+                self.emit("j __z_mdiv_done_%d" % self.label_counter)
+                self.raw("__z_mdiv_zero_%d:" % self.label_counter)
+                self.emit("li a0, 0")
+                self.raw("__z_mdiv_done_%d:" % self.label_counter)
+                self.label_counter += 1
+                return
             self.emit("mv a1, a0")
             self.emit("mv a0, t0")
             self.emit("call __z_div")
             return
         if operator == "%":
+            if self.m_ext:
+                self.emit("bne a0, zero, __z_mrem_%d" % self.label_counter)
+                self.emit("j __z_mrem_zero_%d" % self.label_counter)
+                self.raw("__z_mrem_%d:" % self.label_counter)
+                self.emit(M_EXT_REMAINDER)
+                self.emit("j __z_mrem_done_%d" % self.label_counter)
+                self.raw("__z_mrem_zero_%d:" % self.label_counter)
+                self.emit("li a0, 0")
+                self.raw("__z_mrem_done_%d:" % self.label_counter)
+                self.label_counter += 1
+                return
             self.emit("mv a1, a0")
             self.emit("mv a0, t0")
             self.emit("call __z_rem")
@@ -433,5 +472,5 @@ class CodeGenerator:
         self.label(end_label)
 
 
-def generate(program, path=""):
-    return CodeGenerator(program, path).generate()
+def generate(program, path="", m_ext=False):
+    return CodeGenerator(program, path, m_ext=m_ext).generate()
