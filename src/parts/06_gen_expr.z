@@ -24,6 +24,68 @@ int restore() {
     return em("    ret");
 }
 
+int gen_m_div(int kind) {
+    int id;
+    int zero_id;
+    int done_id;
+    id = nlab + 1;
+    zero_id = id + 1;
+    done_id = id + 2;
+    nlab = done_id;
+    putzs("    bne a0, zero, __z_m");
+    if (kind == 1) {
+        putzs("rem_");
+    } else {
+        putzs("div_");
+    }
+    putint(id);
+    putnl();
+    putzs("    j __z_m");
+    if (kind == 1) {
+        putzs("rem_zero_");
+    } else {
+        putzs("div_zero_");
+    }
+    putint(zero_id);
+    putnl();
+    putzs("__z_m");
+    if (kind == 1) {
+        putzs("rem_");
+    } else {
+        putzs("div_");
+    }
+    putint(id);
+    putb(58);
+    putnl();
+    if (kind == 1) {
+        em("    rem a0, t0, a0");
+        putzs("    j __z_mrem_done_");
+    } else {
+        em("    div a0, t0, a0");
+        putzs("    j __z_mdiv_done_");
+    }
+    putint(done_id);
+    putnl();
+    if (kind == 1) {
+        putzs("__z_mrem_zero_");
+    } else {
+        putzs("__z_mdiv_zero_");
+    }
+    putint(zero_id);
+    putb(58);
+    putnl();
+    em("    li a0, 0");
+    if (kind == 1) {
+        putzs("__z_mrem_done_");
+    } else {
+        putzs("__z_mdiv_done_");
+    }
+    putint(done_id);
+    putb(58);
+    putnl();
+    return 0;
+}
+
 int elem_size(int e) {
     int k;
     if (e < 0) {
@@ -172,18 +234,27 @@ int gen_bin(int node) {
         return 0;
     }
     if (op == OP_STAR) {
+        if (zcc_m_ext == 1) {
+            return em("    mul a0, t0, a0");
+        }
         em("    mv a1, a0");
         em("    mv a0, t0");
         em("    call __z_mul");
         return 0;
     }
     if (op == OP_SLASH) {
+        if (zcc_m_ext == 1) {
+            return gen_m_div(0);
+        }
         em("    mv a1, a0");
         em("    mv a0, t0");
         em("    call __z_div");
         return 0;
     }
     if (op == OP_PCT) {
+        if (zcc_m_ext == 1) {
+            return gen_m_div(1);
+        }
         em("    mv a1, a0");
         em("    mv a0, t0");
         em("    call __z_rem");

@@ -37,10 +37,11 @@ M_EXT_REMAINDER = "rem a0, t0, a0"
 
 
 class CodeGenerator:
-    def __init__(self, program, path="", m_ext=False):
+    def __init__(self, program, path="", m_ext=False, overrides=None):
         self.program = program
         self.path = path
         self.m_ext = m_ext
+        self.overrides = dict(overrides or {})
         self.lines = []
         self.label_counter = 0
         self.break_labels = []
@@ -105,6 +106,8 @@ class CodeGenerator:
                 value = declaration.initializer
                 if value is None:
                     value = 0
+                if declaration.name in self.overrides:
+                    value = self.overrides[declaration.name]
                 self.emit(".word %d" % value)
         if arrays:
             self.raw("    .section .bss")
@@ -472,5 +475,5 @@ class CodeGenerator:
         self.label(end_label)
 
 
-def generate(program, path="", m_ext=False):
-    return CodeGenerator(program, path, m_ext=m_ext).generate()
+def generate(program, path="", m_ext=False, overrides=None):
+    return CodeGenerator(program, path, m_ext=m_ext, overrides=overrides).generate()

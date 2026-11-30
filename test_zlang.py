@@ -50,12 +50,12 @@ def emulator_run(binary, stdin_path=None, steps="100000000"):
     )
 
 
-def assemble_and_link(assembly_path, directory, stem):
+def assemble_and_link(assembly_path, directory, stem, march="rv32i"):
     ensure(directory)
     object_path = directory / (stem + ".o")
     elf_path = directory / (stem + ".elf")
     binary_path = directory / (stem + ".bin")
-    assemble_source(str(assembly_path), str(object_path))
+    assemble_source(str(assembly_path), str(object_path), march=march)
     script = default_linker_script(str(directory))
     link_object(str(object_path), str(elf_path), script)
     objcopy_binary(str(elf_path), str(binary_path))
@@ -324,6 +324,61 @@ class MExtensionTest(unittest.TestCase):
         self.assertTrue(enabled.m_ext)
         short = parser.parse_args(["input.z", "-m"])
         self.assertTrue(short.m_ext)
+
+
+class SelfHostedMExtensionTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.work = ensure(BUILD / "self_hosted_m_ext")
+        cls.stage1 = build_program(str(COMPILER_SOURCE),
+                                   str(ensure(cls.work / "stage1")))
+
+    def produce(self, label, flag, source, extra_steps="900000000"):
+        directory = ensure(self.work / label)
+        stage1 = build_program(str(COMPILER_SOURCE), str(ensure(directory / "stage1")),
+                               overrides={"zcc_m_ext": flag})
+        command = [require_emulator(), "--max-steps", extra_steps,
+                   "--input", str(source), str(stage1["binary"])]
+        completed = subprocess.run(command, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, timeout=3600)
+        assembly = completed.stdout.decode("utf-8", errors="replace")
+        assembly_path = directory / "out.s"
+        write_text(str(assembly_path), assembly)
+        march = "rv32im" if flag == 1 else "rv32i"
+        binary = assemble_and_link(assembly_path, directory, "out", march=march)
+        run = subprocess.run([require_emulator(), "--max-steps", "10000000", str(binary)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+        return completed, assembly, run
+
+    def test_stage_two_default_keeps_rv32i(self):
+        completed, assembly, run = self.produce("default", 0, PROGRAMS / "m_ext.z")
+        self.assertEqual(completed.returncode, 0)
+        self.assertIn("call __z_mul", assembly)
+        self.assertNotIn("mul a0, t0, a0", assembly)
+        self.assertNotIn("div a0, t0, a0", assembly)
+        self.assertEqual(run.returncode, 0)
+        self.assertEqual(run.stdout.decode("utf-8", errors="replace"),
+                         (EXPECTED / "m_ext.txt").read_text(encoding="utf-8"))
+
+    def test_stage_two_m_ext_emits_hardware_ops(self):
+        completed, assembly, run = self.produce("m_ext", 1, PROGRAMS / "m_ext.z")
+        self.assertEqual(completed.returncode, 0)
+        self.assertIn("mul a0, t0, a0", assembly)
+        self.assertIn("div a0, t0, a0", assembly)
+        self.assertIn("rem a0, t0, a0", assembly)
+        self.assertIn("__z_mdiv_zero_", assembly)
+        self.assertNotIn("call __z_mul", assembly)
+        self.assertEqual(run.returncode, 0)
+        self.assertEqual(run.stdout.decode("utf-8", errors="replace"),
+                         (EXPECTED / "m_ext.txt").read_text(encoding="utf-8"))
+
+    def test_stage_two_m_ext_handles_divide_by_zero(self):
+        completed, assembly, run = self.produce("m_ext_zero", 1, PROGRAMS / "m_ext_zero.z")
+        self.assertEqual(completed.returncode, 0)
+        self.assertIn("mul a0, t0, a0", assembly)
+        self.assertEqual(run.returncode, 0)
+        self.assertEqual(run.stdout.decode("utf-8", errors="replace"),
+                         "div0=0\nrem0=0\nmul0=0\n")
 
 
 class BootstrapTest(unittest.TestCase):

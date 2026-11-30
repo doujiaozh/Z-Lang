@@ -183,7 +183,11 @@ int gen_all(int prog) {
         putnl();
         f = nf[f];
     }
-    emit_rt(rt_hdr_end, rt_body_end);
+    if (zcc_m_ext == 1) {
+        emit_rt(rt_m_body_start, rt_m_body_end);
+    } else {
+        emit_rt(rt_hdr_end, rt_body_end);
+    }
     gen_strings();
     i = 0;
     q1 = 0;
@@ -221,7 +225,7 @@ int gen_all(int prog) {
             i = i + 1;
         }
     }
-    emit_rt(rt_body_end, RTCHUNKS);
+    emit_rt(rt_m_body_end, RTCHUNKS);
     return 0;
 }
 

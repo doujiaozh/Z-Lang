@@ -9,6 +9,12 @@ python zlangc.py tests/programs/fib.z -S -o out.s
 python zlangc.py tests/programs/m_ext.z -m --run
 ```
 
+自举编译器同样支持 M 扩展：用阶段一编译 `src/zcc.z` 时，通过 `--set zcc_m_ext=1` 把该开关写进阶段二的全局常量，阶段二生成的代码就会使用硬件乘除法；不设置时阶段二保持纯 RV32I。
+
+```
+python zlangc.py src/zcc.z --set zcc_m_ext=1 --build-dir build/zcc_m
+```
+
 `-m` 与 `--m-ext` 等价。默认关闭，关闭时乘法、除法与取模调用 `__z_mul`、`__z_div`、`__z_rem` 运行时函数（移位加法与恢复除法实现），生成的映像只需 RV32I。开启后这三类运算直接生成 `mul`、`div`、`rem` 指令，并在汇编与链接阶段使用 `rv32im` 口径。
 
 M 扩展的硬件除法在除数为零时返回 -1，余数返回被除数。Z-Lang 在开启 M 扩展的代码生成中为除法和取模插入了零除检查：除数为零时直接产生 0，与默认运行时库的行为保持一致，因此两种模式对同一程序给出相同输出。
@@ -17,6 +23,7 @@ M 扩展的硬件除法在除数为零时返回 -1，余数返回被除数。Z-L
 
 - 目标架构：默认 RISC-V RV32I，纯基础整数指令集，不依赖 M 扩展
 - 可选 M 扩展：开启 `--m-ext` 后直接发射 `mul`、`div`、`rem`，汇编口径切换为 `rv32im`；默认仍使用运行时库的移位加法实现
+- 自举闭环兼容两种口径：阶段一固定输出 RV32I 的阶段二；通过 `--set zcc_m_ext=1` 可产出会发射 M 扩展指令的阶段二，两者自编译结果各自稳定
 - 语言形态：类 C，支持整数与字节两种标量、全局数组、函数、`if`/`else`、`while`、`break`、`continue`
 - 零注释语法：语言层面不存在注释记号，源码中不会出现任何注释
 - 栈式寄存器分配：所有局部量位于固定在 `s0` 之上的栈帧槽，表达式临时量压在运算栈
@@ -32,7 +39,7 @@ Z-Lang/
     ast.py               抽象语法树
     semantic.py          语义解析与栈槽分配
     codegen.py           RV32I 代码生成，可选 M 扩展指令
-    runtime.py           随程序一起发射的运行时汇编
+    runtime.py           随程序一起发射的运行时汇编，含 RV32I 与 M 扩展两套
     driver.py            汇编、链接、运行工具链封装
     cli.py               命令行入口
   zlangc.py              阶段一编译器入口脚本

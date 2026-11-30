@@ -210,6 +210,9 @@ int gin[220];
 
 int nglob;
 
+int zcc_m_ext = 0;
+
+
 int fno[160];
 
 int fby[160];

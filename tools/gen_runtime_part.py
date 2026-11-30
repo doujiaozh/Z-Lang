@@ -2,7 +2,12 @@ import sys
 
 sys.path.insert(0, ".")
 
-from zlang.runtime import HEADER_LINES, RUNTIME_LINES, BSS_LINES
+from zlang.runtime import (
+    HEADER_LINES,
+    RUNTIME_LINES,
+    RUNTIME_M_LINES,
+    BSS_LINES,
+)
 
 LIMIT = 480
 
@@ -28,15 +33,19 @@ def split_block(lines, limit=LIMIT):
 
 header_chunks = split_block(list(HEADER_LINES))
 body_chunks = split_block(list(RUNTIME_LINES))
+m_body_chunks = split_block(list(RUNTIME_M_LINES))
 bss_chunks = split_block(list(BSS_LINES))
 
-all_chunks = header_chunks + body_chunks + bss_chunks
+all_chunks = header_chunks + body_chunks + m_body_chunks + bss_chunks
 assert len(all_chunks) <= SLOTS, len(all_chunks)
 
 out = []
 out.append("int RTCHUNKS = %d;\n\n" % len(all_chunks))
 out.append("int rt_hdr_end = %d;\n\n" % len(header_chunks))
 out.append("int rt_body_end = %d;\n\n" % (len(header_chunks) + len(body_chunks)))
+out.append("int rt_m_body_start = %d;\n\n" % (len(header_chunks) + len(body_chunks)))
+out.append("int rt_m_body_end = %d;\n\n" % (
+    len(header_chunks) + len(body_chunks) + len(m_body_chunks)))
 out.append("int rtptr[%d];\n\n" % SLOTS)
 out.append("int zstrlen(byte s) {\n")
 out.append("    int i;\n")

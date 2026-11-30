@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from typing import List, Optional, Sequence, Tuple, TypedDict, Union
+from typing import List, Mapping, Optional, Sequence, Tuple, TypedDict, Union
 
 from .errors import ToolNotFoundError, ZLangError
 from .parser import parse
@@ -236,10 +236,15 @@ def parse_source(source: str, path: str = "") -> ast.Program:
     return resolve(program, path)
 
 
-def compile_source(source: str, path: str = "", m_ext: bool = False) -> str:
+def compile_source(
+    source: str,
+    path: str = "",
+    m_ext: bool = False,
+    overrides: Optional[Mapping[str, int]] = None,
+) -> str:
     """Compile ``source`` to RISC-V assembly text."""
     program = parse_source(source, path)
-    return generate(program, path, m_ext=m_ext)
+    return generate(program, path, m_ext=m_ext, overrides=overrides)
 
 
 def compile_file(
@@ -247,10 +252,12 @@ def compile_file(
     assembly_path: Optional[PathLike] = None,
     check: bool = True,
     m_ext: bool = False,
+    overrides: Optional[Mapping[str, int]] = None,
 ) -> str:
     """Compile a source file to assembly and optionally assemble it."""
     source = read_source(source_path)
-    assembly = compile_source(source, os.fspath(source_path), m_ext=m_ext)
+    assembly = compile_source(source, os.fspath(source_path), m_ext=m_ext,
+                               overrides=overrides)
     if assembly_path is None:
         assembly_path = os.path.splitext(os.fspath(source_path))[0] + ASM_SUFFIX
     write_text(assembly_path, assembly)
@@ -363,6 +370,7 @@ def build_program(
     draft: Optional[PathLike] = None,
     link: bool = True,
     m_ext: bool = False,
+    overrides: Optional[Mapping[str, int]] = None,
 ) -> BuildResult:
     """Compile, assemble, link and objcopy ``source_path`` into ``output_dir``."""
     if output_dir is None:
@@ -372,7 +380,8 @@ def build_program(
     object_path = os.path.join(os.fspath(output_dir), stem + OBJ_SUFFIX)
     elf_path = os.path.join(os.fspath(output_dir), stem + ELF_SUFFIX)
     binary_path = os.path.join(os.fspath(output_dir), stem + BIN_SUFFIX)
-    compile_file(source_path, assembly_path, check=False, m_ext=m_ext)
+    compile_file(source_path, assembly_path, check=False, m_ext=m_ext,
+                 overrides=overrides)
     assemble_source(assembly_path, object_path,
                     march=MARCH_M_EXT if m_ext else MARCH)
     result: BuildResult = {

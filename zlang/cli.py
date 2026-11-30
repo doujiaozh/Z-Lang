@@ -29,9 +29,28 @@ def build_argument_parser():
     parser.add_argument("--tokens", action="store_true", help="dump the token stream")
     parser.add_argument("--ast", action="store_true", help="dump the syntax tree")
     parser.add_argument("--version", action="store_true", help="print the compiler version")
+    parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                        help="override an integer global initializer, repeatable")
     parser.add_argument("-m", "--m-ext", action="store_true",
                         help="target a CPU with the RISC-V M extension (hardware multiply and divide)")
     return parser
+
+
+def parse_overrides(items):
+    values = {}
+    for item in items:
+        if "=" not in item:
+            raise SystemExit("zlang: --set expects NAME=VALUE, got '%s'" % item)
+        name, _, raw = item.partition("=")
+        name = name.strip()
+        raw = raw.strip()
+        if not name:
+            raise SystemExit("zlang: --set needs a global name")
+        try:
+            values[name] = int(raw, 0)
+        except ValueError:
+            raise SystemExit("zlang: --set value for '%s' is not an integer" % name)
+    return values
 
 
 def dump_tokens(source, path):
@@ -78,7 +97,9 @@ def main(argv=None):
             dump_ast(source, arguments.source)
             return 0
         m_ext = bool(getattr(arguments, "m_ext", False))
-        assembly = compile_source(source, arguments.source, m_ext=m_ext)
+        overrides = parse_overrides(arguments.set)
+        assembly = compile_source(source, arguments.source, m_ext=m_ext,
+                                  overrides=overrides)
         if arguments.assembly_only or (arguments.output and not arguments.build_dir):
             target = arguments.output
             if target is None:
@@ -92,7 +113,8 @@ def main(argv=None):
                                      "build")
         if not os.path.isdir(build_dir):
             os.makedirs(build_dir)
-        result = build_program(arguments.source, build_dir, m_ext=m_ext)
+        result = build_program(arguments.source, build_dir, m_ext=m_ext,
+                               overrides=overrides)
         print("zlang: assembly %s" % result["assembly"])
         print("zlang: object   %s" % result["object"])
         print("zlang: elf      %s" % result["elf"])

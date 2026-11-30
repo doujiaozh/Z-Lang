@@ -210,6 +210,9 @@ int gin[220];
 
 int nglob;
 
+int zcc_m_ext = 0;
+
+
 int fno[160];
 
 int fby[160];
@@ -430,7 +433,9 @@ int putlabel(int id) {
         return putzs("or_true");
     }
     return putzs("or_end");
-}int lab_new(int code) {
+}
+
+int lab_new(int code) {
     nlab = nlab + 1;
     lnt[nlab] = code;
     return nlab;
@@ -2027,6 +2032,68 @@ int restore() {
     return em("    ret");
 }
 
+int gen_m_div(int kind) {
+    int id;
+    int zero_id;
+    int done_id;
+    id = nlab + 1;
+    zero_id = id + 1;
+    done_id = id + 2;
+    nlab = done_id;
+    putzs("    bne a0, zero, __z_m");
+    if (kind == 1) {
+        putzs("rem_");
+    } else {
+        putzs("div_");
+    }
+    putint(id);
+    putnl();
+    putzs("    j __z_m");
+    if (kind == 1) {
+        putzs("rem_zero_");
+    } else {
+        putzs("div_zero_");
+    }
+    putint(zero_id);
+    putnl();
+    putzs("__z_m");
+    if (kind == 1) {
+        putzs("rem_");
+    } else {
+        putzs("div_");
+    }
+    putint(id);
+    putb(58);
+    putnl();
+    if (kind == 1) {
+        em("    rem a0, t0, a0");
+        putzs("    j __z_mrem_done_");
+    } else {
+        em("    div a0, t0, a0");
+        putzs("    j __z_mdiv_done_");
+    }
+    putint(done_id);
+    putnl();
+    if (kind == 1) {
+        putzs("__z_mrem_zero_");
+    } else {
+        putzs("__z_mdiv_zero_");
+    }
+    putint(zero_id);
+    putb(58);
+    putnl();
+    em("    li a0, 0");
+    if (kind == 1) {
+        putzs("__z_mrem_done_");
+    } else {
+        putzs("__z_mdiv_done_");
+    }
+    putint(done_id);
+    putb(58);
+    putnl();
+    return 0;
+}
+
 int elem_size(int e) {
     int k;
     if (e < 0) {
@@ -2175,18 +2242,27 @@ int gen_bin(int node) {
         return 0;
     }
     if (op == OP_STAR) {
+        if (zcc_m_ext == 1) {
+            return em("    mul a0, t0, a0");
+        }
         em("    mv a1, a0");
         em("    mv a0, t0");
         em("    call __z_mul");
         return 0;
     }
     if (op == OP_SLASH) {
+        if (zcc_m_ext == 1) {
+            return gen_m_div(0);
+        }
         em("    mv a1, a0");
         em("    mv a0, t0");
         em("    call __z_div");
         return 0;
     }
     if (op == OP_PCT) {
+        if (zcc_m_ext == 1) {
+            return gen_m_div(1);
+        }
         em("    mv a1, a0");
         em("    mv a0, t0");
         em("    call __z_rem");
@@ -2519,7 +2595,11 @@ int gen_all(int prog) {
         putnl();
         f = nf[f];
     }
-    emit_rt(rt_hdr_end, rt_body_end);
+    if (zcc_m_ext == 1) {
+        emit_rt(rt_m_body_start, rt_m_body_end);
+    } else {
+        emit_rt(rt_hdr_end, rt_body_end);
+    }
     gen_strings();
     i = 0;
     q1 = 0;
@@ -2557,7 +2637,7 @@ int gen_all(int prog) {
             i = i + 1;
         }
     }
-    emit_rt(rt_body_end, RTCHUNKS);
+    emit_rt(rt_m_body_end, RTCHUNKS);
     return 0;
 }
 
@@ -2605,11 +2685,15 @@ int main() {
     return 0;
 }
 
-int RTCHUNKS = 12;
+int RTCHUNKS = 17;
 
 int rt_hdr_end = 1;
 
 int rt_body_end = 11;
+
+int rt_m_body_start = 11;
+
+int rt_m_body_end = 16;
 
 int rtptr[20];
 
@@ -2634,7 +2718,12 @@ int rt_load() {
     rtptr[8] = "    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_div_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_div_rhs:\n    bge a1, zero, __z_div_ready\n    sub a1, zero, a1\n    lw t0, -20(s0)\n    xori t0, t0, 1\n    sw t0, -20(s0)\n__z_div_ready:\n    beq a1, zero, __z_div_zero\n    call __z_udiv\n    lw t0, -20(s0)\n    beq t0, zero, __z_div_done\n    sub a0, zero, a0\n__z_div_done:\n";
     rtptr[9] = "    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_div_zero:\n    li a0, 0\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_rem:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_rem_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_rem_rhs:\n    bge a1, zero, __z_rem_ready\n";
     rtptr[10] = "    sub a1, zero, a1\n__z_rem_ready:\n    beq a1, zero, __z_rem_zero\n    call __z_udiv\n    mv a0, a1\n    lw t0, -20(s0)\n    beq t0, zero, __z_rem_done\n    sub a0, zero, a0\n__z_rem_done:\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_rem_zero:\n    li a0, 0\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n";
-    rtptr[11] = "    .section .bss\n    .align 2\n__z_buffer:\n    .space 4096\n__z_buffer_len:\n    .space 4\n__z_digit_stack:\n    .space 16\n";
+    rtptr[11] = "__z_exit:\n    addi sp, sp, -8\n    sw ra, 4(sp)\n    sw a0, 0(sp)\n    call __z_flush\n    lw a0, 0(sp)\n    li a7, 93\n    ecall\n    ret\n__z_flush:\n    la t1, __z_buffer_len\n    lw a2, 0(t1)\n    beq a2, zero, __z_flush_done\n    li a0, 1\n    la a1, __z_buffer\n    li a7, 64\n    ecall\n    la t1, __z_buffer_len\n    sw zero, 0(t1)\n__z_flush_done:\n    ret\n__z_putc:\n    la t0, __z_buffer\n    la t1, __z_buffer_len\n    lw t2, 0(t1)\n    add t0, t0, t2\n    sb a0, 0(t0)\n    addi t2, t2, 1\n";
+    rtptr[12] = "    sw t2, 0(t1)\n    li t3, 4096\n    blt t2, t3, __z_putc_done\n    addi sp, sp, -8\n    sw ra, 4(sp)\n    call __z_flush\n    lw ra, 4(sp)\n    addi sp, sp, 8\n__z_putc_done:\n    ret\n__z_getc:\n    li t0, 0x10000000\n    lbu a0, 0(t0)\n    ret\n__z_print_str:\n    addi sp, sp, -16\n    sw ra, 12(sp)\n    sw s0, 8(sp)\n    addi s0, sp, 16\n    sw a0, -12(s0)\n__z_ps_loop:\n    lw t0, -12(s0)\n    lbu a0, 0(t0)\n    beq a0, zero, __z_ps_done\n    addi t0, t0, 1\n    sw t0, -12(s0)\n";
+    rtptr[13] = "    call __z_putc\n    j __z_ps_loop\n__z_ps_done:\n    lw ra, 12(sp)\n    lw s0, 8(sp)\n    addi sp, sp, 16\n    ret\n__z_print_int:\n    addi sp, sp, -32\n    sw ra, 28(sp)\n    sw s0, 24(sp)\n    addi s0, sp, 32\n    sw a0, -12(s0)\n    bge a0, zero, __z_pi_mag\n    li a0, 45\n    call __z_putc\n    lw t0, -12(s0)\n    sub t0, zero, t0\n    sw t0, -12(s0)\n__z_pi_mag:\n    lw t0, -12(s0)\n    bne t0, zero, __z_pi_digits\n    li a0, 48\n    call __z_putc\n    j __z_pi_done\n__z_pi_digits:\n";
+    rtptr[14] = "    sw zero, -16(s0)\n__z_pi_loop:\n    lw a0, -12(s0)\n    li a1, 10\n    rem a0, a0, a1\n    addi a0, a0, 48\n    lw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n    sb a0, 0(t1)\n    addi t0, t0, 1\n    sw t0, -16(s0)\n    lw a0, -12(s0)\n    li a1, 10\n    div a0, a0, a1\n    sw a0, -12(s0)\n    bne a0, zero, __z_pi_loop\n__z_pi_emit:\n    lw t0, -16(s0)\n    beq t0, zero, __z_pi_done\n    addi t0, t0, -1\n    sw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n";
+    rtptr[15] = "    lbu a0, 0(t1)\n    call __z_putc\n    j __z_pi_emit\n__z_pi_done:\n    lw ra, 28(sp)\n    lw s0, 24(sp)\n    addi sp, sp, 32\n    ret\n";
+    rtptr[16] = "    .section .bss\n    .align 2\n__z_buffer:\n    .space 4096\n__z_buffer_len:\n    .space 4\n__z_digit_stack:\n    .space 16\n";
     return 0;
 }
 

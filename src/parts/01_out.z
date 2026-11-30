@@ -152,7 +152,9 @@ int putlabel(int id) {
         return putzs("or_true");
     }
     return putzs("or_end");
-}int lab_new(int code) {
+}
+
+int lab_new(int code) {
     nlab = nlab + 1;
     lnt[nlab] = code;
     return nlab;
