@@ -14,10 +14,10 @@ from zlang.driver import (
     compile_source,
     build_program,
     default_linker_script,
+    emulator_command,
     link_object,
     objcopy_binary,
     read_source,
-    require_emulator,
     write_text,
 )
 from zlang.lexer import tokenize
@@ -37,8 +37,8 @@ def ensure(path):
     return path
 
 
-def emulator_run(binary, stdin_path=None, steps="100000000"):
-    command = [require_emulator(), "--max-steps", steps]
+def emulator_run(binary, stdin_path=None, steps="400000000"):
+    command = emulator_command() + ["--max-steps", steps]
     if stdin_path is not None:
         command.extend(["--input", str(stdin_path)])
     command.append(str(binary))
@@ -96,10 +96,34 @@ class LexerTest(unittest.TestCase):
         target = [token for token in tokens if token.value == "b"][0]
         self.assertEqual((target.line, target.column), (2, 7))
 
-    def test_comments_rejected(self):
-        for source in ("// x", "/* x */"):
-            with self.assertRaises(ZLangError):
-                tokenize(source)
+    def test_line_comments_produce_no_token(self):
+        plain = tokenize("int a;\nint b;\nreturn a;")
+        annotated = tokenize("// leading\nint a; // trailing\n/* block */ int b;\n"
+                             "/* multi\n   line */ return a; // done\n")
+        self.assertEqual([token.kind for token in plain],
+                         [token.kind for token in annotated])
+        self.assertEqual([token.value for token in plain],
+                         [token.value for token in annotated])
+
+    def test_comment_does_not_shift_positions(self):
+        tokens = tokenize("/* two\n   lines */\nint b;")
+        target = [token for token in tokens if token.value == "b"][0]
+        self.assertEqual((target.line, target.column), (3, 5))
+
+    def test_slash_inside_strings_and_characters_is_not_a_comment(self):
+        tokens = tokenize(r'"a//b" "c/*d" 7 / 2')
+        self.assertEqual(tokens[0].value, "a//b")
+        self.assertEqual(tokens[1].value, "c/*d")
+        self.assertEqual(tokens[3].value, "/")
+
+    def test_unterminated_block_comment_is_rejected(self):
+        with self.assertRaises(ZLangError):
+            tokenize("int a; /* no end")
+
+    def test_comments_do_not_change_the_assembly(self):
+        plain = compile_source("int main() { return 1 + 2; }")
+        annotated = compile_source("// header\nint main() { /* body */ return 1 + 2; } // eof\n")
+        self.assertEqual(plain, annotated)
 
     def test_bitwise_rejected(self):
         for source in ("1 & 2", "1 | 2"):
@@ -157,6 +181,16 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(value.left.name, "f")
         self.assertEqual(len(value.left.arguments), 1)
 
+    def test_deep_nesting_is_rejected_not_crashed(self):
+        body = "{" * 400 + "}" * 400
+        with self.assertRaises(ZLangError):
+            resolve(parse("int main() %s" % body))
+
+    def test_long_expression_chain_is_bounded(self):
+        terms = " + ".join(["1"] * 400)
+        with self.assertRaises(ZLangError):
+            resolve(parse("int main() { return %s; }" % terms))
+
 
 class SemanticTest(unittest.TestCase):
     def test_undeclared_identifier(self):
@@ -182,11 +216,29 @@ class SemanticTest(unittest.TestCase):
         with self.assertRaises(ZLangError):
             resolve(parse("int t[4]; int main() { t = 1; return 0; }"))
 
+    def test_int_scalar_has_no_elements(self):
+        for source in ("int g; int main() { return g[0]; }",
+                       "int main() { int v; v[1] = 2; return 0; }"):
+            with self.assertRaises(ZLangError):
+                resolve(parse(source))
+
+    def test_byte_scalar_is_a_pointer(self):
+        resolve(parse("byte b[4]; int main() { return b[1]; }"))
+        resolve(parse("int f(byte p) { return p[0]; } int main() { return 0; }"))
+
     def test_local_slot_limit(self):
         body = "\n".join("        int v%d;" % index for index in range(230))
         source = "int main() {\n    while (1) {\n%s\n        return 0;\n    }\n}\n" % body
         with self.assertRaises(ZLangError):
             resolve(parse(source))
+
+    def test_unknown_override_is_rejected(self):
+        with self.assertRaises(ZLangError):
+            compile_source("int main() { return 0; }", overrides={"nope": 1})
+
+    def test_array_override_is_rejected(self):
+        with self.assertRaises(ZLangError):
+            compile_source("int t[2]; int main() { return 0; }", overrides={"t": 1})
 
 
 class CodegenTest(unittest.TestCase):
@@ -255,12 +307,15 @@ class ProgramTest(unittest.TestCase):
     def test_features(self):
         self.check("features")
 
+    def test_comments_and_integer_edges(self):
+        self.check("comments")
+
 
 class MExtensionTest(unittest.TestCase):
     def build(self, m_ext):
         directory = ensure(BUILD / ("m_ext_" + ("on" if m_ext else "off")))
         built = build_program(str(PROGRAMS / "m_ext.z"), str(directory), m_ext=m_ext)
-        return build_program, built, directory
+        return built
 
     def test_default_uses_runtime_helpers(self):
         source = read_source(str(PROGRAMS / "m_ext.z"))
@@ -282,7 +337,7 @@ class MExtensionTest(unittest.TestCase):
         self.assertNotIn("call __z_rem", text)
 
     def test_m_ext_program_output(self):
-        _, built, _ = self.build(True)
+        built = self.build(True)
         completed = emulator_run(built["binary"])
         expected = (EXPECTED / "m_ext.txt").read_text(encoding="utf-8")
         self.assertEqual(completed.returncode, 0,
@@ -290,7 +345,7 @@ class MExtensionTest(unittest.TestCase):
         self.assertEqual(completed.stdout.decode("utf-8", errors="replace"), expected)
 
     def test_default_program_output_matches(self):
-        _, built, _ = self.build(False)
+        built = self.build(False)
         completed = emulator_run(built["binary"])
         expected = (EXPECTED / "m_ext.txt").read_text(encoding="utf-8")
         self.assertEqual(completed.returncode, 0,
@@ -327,27 +382,34 @@ class MExtensionTest(unittest.TestCase):
 
 
 class SelfHostedMExtensionTest(unittest.TestCase):
+    """The bootstrap compiler has to make the same decisions as stage one.
+
+    The M extension switch lives in the stage two source as the global
+    ``zcc_m_ext``; stage one bakes the value in with ``--set``.  The interesting
+    property is not that both compile something, it is that both emit the same
+    bytes for the same program.
+    """
+
     @classmethod
     def setUpClass(cls):
         cls.work = ensure(BUILD / "self_hosted_m_ext")
         cls.stage1 = build_program(str(COMPILER_SOURCE),
                                    str(ensure(cls.work / "stage1")))
+        cls.m_compiler = build_program(str(COMPILER_SOURCE),
+                                       str(ensure(cls.work / "stage1_m")),
+                                       overrides={"zcc_m_ext": 1})
 
-    def produce(self, label, flag, source, extra_steps="900000000"):
+    def produce(self, label, flag, source, extra_steps=MAX_STEPS):
         directory = ensure(self.work / label)
         stage1 = build_program(str(COMPILER_SOURCE), str(ensure(directory / "stage1")),
                                overrides={"zcc_m_ext": flag})
-        command = [require_emulator(), "--max-steps", extra_steps,
-                   "--input", str(source), str(stage1["binary"])]
-        completed = subprocess.run(command, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, timeout=3600)
+        completed = emulator_run(stage1["binary"], source, extra_steps)
         assembly = completed.stdout.decode("utf-8", errors="replace")
         assembly_path = directory / "out.s"
         write_text(str(assembly_path), assembly)
         march = "rv32im" if flag == 1 else "rv32i"
         binary = assemble_and_link(assembly_path, directory, "out", march=march)
-        run = subprocess.run([require_emulator(), "--max-steps", "10000000", str(binary)],
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+        run = emulator_run(binary, steps="400000000")
         return completed, assembly, run
 
     def test_stage_two_default_keeps_rv32i(self):
@@ -379,6 +441,19 @@ class SelfHostedMExtensionTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0)
         self.assertEqual(run.stdout.decode("utf-8", errors="replace"),
                          "div0=0\nrem0=0\nmul0=0\n")
+
+    def test_stage_two_matches_stage_one_in_both_modes(self):
+        compilers = {0: self.stage1, 1: self.m_compiler}
+        for name in ("hello", "arithmetic", "control", "arrays", "fib", "features",
+                     "comments", "m_ext", "m_ext_zero"):
+            source = PROGRAMS / (name + ".z")
+            for flag, m_ext in ((0, False), (1, True)):
+                expected = compile_source(read_source(str(source)), str(source),
+                                          m_ext=m_ext)
+                completed = emulator_run(compilers[flag]["binary"], source)
+                self.assertEqual(completed.returncode, 0, name)
+                self.assertEqual(completed.stdout.decode("utf-8", errors="replace"),
+                                 expected, "%s (m_ext=%d)" % (name, flag))
 
 
 class BootstrapTest(unittest.TestCase):
@@ -423,7 +498,29 @@ class BootstrapTest(unittest.TestCase):
         binary = assemble_and_link(produced, ensure(self.work / "fib2"), "fib2")
         completed = emulator_run(binary)
         self.assertEqual(completed.returncode, 0)
-        self.assertEqual(completed.stdout.decode("utf-8", errors="replace"), "fib(10)=55\n")
+        self.assertEqual(completed.stdout.decode("utf-8", errors="replace"),
+                         "fib(10)=55\n")
+
+
+class BootstrapMExtensionTest(unittest.TestCase):
+    """The M extension fixed point: a compiler that emits ``mul``/``div``/``rem``
+    has to compile its own source to exactly the bytes stage one emits with ``-m``.
+    Anything less means the two code generators disagree about something.
+    """
+
+    def test_m_extension_self_compile_matches_stage_one(self):
+        work = ensure(BUILD / "bootstrap_m")
+        stage1 = build_program(str(COMPILER_SOURCE), str(ensure(work / "stage1")),
+                               overrides={"zcc_m_ext": 1})
+        completed = emulator_run(stage1["binary"], COMPILER_SOURCE, MAX_STEPS)
+        self.assertEqual(completed.returncode, 0)
+        produced = completed.stdout.decode("utf-8", errors="replace")
+        self.assertIn("mul a0, t0, a0", produced)
+        self.assertIn("div a0, t0, a0", produced)
+        reference = compile_source(read_source(str(COMPILER_SOURCE)),
+                                   str(COMPILER_SOURCE), m_ext=True)
+        self.assertEqual(len(reference), len(produced))
+        self.assertEqual(reference, produced)
 
 
 if __name__ == "__main__":

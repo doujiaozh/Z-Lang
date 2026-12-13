@@ -10,6 +10,10 @@ from . import ast
 
 LOCAL_SLOT_LIMIT = 200
 
+EXPRESSION_DEPTH_LIMIT = 128
+
+BLOCK_DEPTH_LIMIT = 40
+
 SYMBOL_GLOBAL = 1
 SYMBOL_PARAM = 2
 SYMBOL_LOCAL = 3
@@ -34,6 +38,7 @@ class Resolver:
         self.block_starts = []
         self.slot_count = 0
         self.current = None
+        self.depth = 0
         for function in program.functions:
             self.functions[function.name] = function
 
@@ -92,6 +97,8 @@ class Resolver:
     def resolve_block(self, block):
         start = len(self.scope)
         saved_slots = self.slot_count
+        if len(self.block_starts) >= BLOCK_DEPTH_LIMIT:
+            self.error("blocks are nested more than %d deep" % BLOCK_DEPTH_LIMIT, block)
         self.block_starts.append(start)
         for statement in block.statements:
             self.resolve_statement(statement)
@@ -154,11 +161,43 @@ class Resolver:
             return
         if isinstance(node, ast.Index):
             self.resolve_expression(node.base)
+            self.check_subscript(node)
             self.resolve_expression(node.index)
             return
         self.error("invalid assignment target", node)
 
+    def check_subscript(self, node):
+        """A subscript needs an address, not a value.
+
+        The base of ``a[i]`` must therefore be a string literal, a global array,
+        or a ``byte`` scalar -- ``byte`` is the language's byte pointer.  An
+        ``int`` scalar has no address in the value model, and scaling it as if it
+        were an array base is a miscompile, so it is rejected here.
+        """
+        base = node.base
+        if isinstance(base, ast.StringLiteral):
+            return
+        if isinstance(base, ast.Identifier):
+            symbol = base.symbol
+            if symbol.kind == SYMBOL_GLOBAL:
+                declaration = self.program.globals_by_name[base.name]
+                if declaration.element_count > 0 or declaration.is_byte:
+                    return
+                self.error("'%s' is an int scalar, it has no elements" % base.name, node)
+            if symbol.is_byte:
+                return
+            self.error("'%s' is an int scalar, it has no elements" % base.name, node)
+        self.error("a subscript needs a name or a string literal", node)
+
     def resolve_expression(self, node):
+        self.depth += 1
+        if self.depth > EXPRESSION_DEPTH_LIMIT:
+            self.error("expression is nested more than %d levels deep"
+                       % EXPRESSION_DEPTH_LIMIT, node)
+        self.dispatch_expression(node)
+        self.depth -= 1
+
+    def dispatch_expression(self, node):
         if isinstance(node, (ast.Number, ast.StringLiteral)):
             return
         if isinstance(node, ast.Identifier):
@@ -169,6 +208,7 @@ class Resolver:
             return
         if isinstance(node, ast.Index):
             self.resolve_expression(node.base)
+            self.check_subscript(node)
             self.resolve_expression(node.index)
             return
         if isinstance(node, ast.Call):

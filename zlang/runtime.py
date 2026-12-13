@@ -101,17 +101,14 @@ __z_pi_digits:
 __z_pi_loop:
     lw a0, -12(s0)
     li a1, 10
-    call __z_rem
-    addi a0, a0, 48
+    call __z_udiv
+    addi a1, a1, 48
     lw t0, -16(s0)
     la t1, __z_digit_stack
     add t1, t1, t0
-    sb a0, 0(t1)
+    sb a1, 0(t1)
     addi t0, t0, 1
     sw t0, -16(s0)
-    lw a0, -12(s0)
-    li a1, 10
-    call __z_div
     sw a0, -12(s0)
     bne a0, zero, __z_pi_loop
 __z_pi_emit:
@@ -353,17 +350,17 @@ __z_pi_digits:
 __z_pi_loop:
     lw a0, -12(s0)
     li a1, 10
-    rem a0, a0, a1
-    addi a0, a0, 48
+    remu a1, a0, a1
+    addi a1, a1, 48
     lw t0, -16(s0)
     la t1, __z_digit_stack
     add t1, t1, t0
-    sb a0, 0(t1)
+    sb a1, 0(t1)
     addi t0, t0, 1
     sw t0, -16(s0)
     lw a0, -12(s0)
     li a1, 10
-    div a0, a0, a1
+    divu a0, a0, a1
     sw a0, -12(s0)
     bne a0, zero, __z_pi_loop
 __z_pi_emit:

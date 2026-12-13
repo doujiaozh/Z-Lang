@@ -1,7 +1,10 @@
 """Tokenizer for Z-Lang.
 
-The language has no comment syntax at all, which keeps the scanner free of
-lookahead states and makes it trivially portable to the Z-Lang bootstrap.
+Comments are lexical noise, not grammar: ``//`` runs to the end of the line and
+``/* */`` runs to the first ``*/`` (no nesting).  Both are discarded here, so
+they can never reach the parser, the syntax tree or the code generator.  That
+is the whole point: the bootstrap compiler has to reproduce the stage one output
+byte for byte, and trivia cannot influence it if it never leaves the scanner.
 """
 
 from .errors import ZLangError
@@ -108,17 +111,41 @@ class Lexer:
             self.column += 1
         return character
 
-    def skip_whitespace(self):
+    def skip_trivia(self):
+        """Consume whitespace and comments; they produce no token at all.
+
+        Line and column counters keep running inside comments so that the
+        diagnostics of every later token still point at the real source line.
+        """
         while self.index < self.length:
             character = self.source[self.index]
             if character in " \t\r\n\f\v":
                 self.advance()
                 continue
+            if character == "/" and self.peek(1) == "/":
+                while self.index < self.length and self.source[self.index] != "\n":
+                    self.advance()
+                continue
+            if character == "/" and self.peek(1) == "*":
+                start_line = self.line
+                start_column = self.column
+                self.advance()
+                self.advance()
+                while True:
+                    if self.index >= self.length:
+                        raise ZLangError("unterminated block comment", start_line,
+                                         start_column, self.path)
+                    if self.peek() == "*" and self.peek(1) == "/":
+                        self.advance()
+                        self.advance()
+                        break
+                    self.advance()
+                continue
             break
 
     def scan(self):
         while True:
-            self.skip_whitespace()
+            self.skip_trivia()
             if self.index >= self.length:
                 break
             start_line = self.line
@@ -217,8 +244,6 @@ class Lexer:
             self.advance()
             return Token("op", pair, line, column)
         character = self.advance()
-        if character == "/" and self.peek() in ("/", "*"):
-            raise ZLangError("Z-Lang has no comment syntax", line, column, self.path)
         if character in ONE_CHAR_OPERATORS:
             return Token("op", character, line, column)
         if character == "&":

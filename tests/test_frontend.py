@@ -44,10 +44,15 @@ class LexerTests(unittest.TestCase):
         target = [token for token in tokens if token.value == "b"][0]
         self.assertEqual((target.line, target.column), (2, 5))
 
-    def test_comment_syntax_is_rejected(self):
-        for text in ("// nope", "/* nope */"):
-            with self.assertRaises(ZLangError):
-                tokenize(text)
+    def test_comments_are_trivia(self):
+        plain = tokenize("int a; int b;")
+        annotated = tokenize("// head\nint a; /* mid */ int b; // tail\n")
+        self.assertEqual([(token.kind, token.value) for token in plain],
+                         [(token.kind, token.value) for token in annotated])
+
+    def test_unterminated_block_comment_is_rejected(self):
+        with self.assertRaises(ZLangError):
+            tokenize("int a; /* still open")
 
     def test_integer_overflow_is_rejected(self):
         with self.assertRaises(ZLangError):
@@ -124,6 +129,10 @@ class SemanticTests(unittest.TestCase):
         with self.assertRaises(ZLangError):
             resolve(parse("int t[4]; int main() { t = 1; return 0; }"))
 
+    def test_int_scalar_has_no_elements(self):
+        with self.assertRaises(ZLangError):
+            resolve(parse("int g; int main() { return g[0]; }"))
+
     def test_slot_limit(self):
         declarations = "\n".join("        int v%d;" % index for index in range(230))
         source = "int main() {\n    while (1) {\n%s\n        return 0;\n    }\n}\n" % declarations
@@ -191,6 +200,9 @@ class ProgramTests(unittest.TestCase):
 
     def test_fibonacci(self):
         self.run_program("fib")
+
+    def test_comments_and_integer_edges(self):
+        self.run_program("comments")
 
 
 class ToolchainTests(unittest.TestCase):

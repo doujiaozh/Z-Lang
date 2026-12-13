@@ -1,3 +1,11 @@
+/* 语法层：记号数组 -> 语法树（7 条平行数组 + nf 串起来的兄弟链）。
+ *
+ * 递归下降，每层只往前看一个记号。没有回溯，没有优先级爬升表：
+ * 一个运算符一层函数，读起来就是文法本身。
+ * 顶层只有两种东西：全局变量和函数。函数允许前向引用（汇编器统一解析符号），
+ * 所以这里是单遍分析：先建树，再由 sem_run 统一收集名字。
+ */
+
 int node_new(int kind) {
     int i;
     if (nn >= MAX_NODE) {
@@ -40,6 +48,7 @@ int at_type() {
     return cur_kw(KW_BYTE);
 }
 
+/* 期望即消费。整套文法只有这一种报错姿势：说清期望什么，指出在哪。 */
 int need_op(int v) {
     if (!cur_op(v)) {
         fatal_tok("expected a different token");
@@ -58,6 +67,7 @@ int need_id() {
     return t;
 }
 
+/* 返回 1 表示 byte，0 表示 int。类型在这个语言里只有这一位信息。 */
 int take_type() {
     if (cur_kw(KW_BYTE)) {
         cp = cp + 1;
@@ -71,60 +81,7 @@ int take_type() {
     return 0;
 }
 
-int is_builtin(int t) {
-    int n;
-    n = tln[t];
-    if (n == 2) {
-        if (same(tst[t], "if", 2)) {
-            return 1;
-        }
-    }
-    if (n == 3) {
-        if (same(tst[t], "int", 3)) {
-            return 1;
-        }
-    }
-    if (n == 4) {
-        if (same(tst[t], "byte", 4)) {
-            return 1;
-        }
-        if (same(tst[t], "else", 4)) {
-            return 1;
-        }
-        if (same(tst[t], "getc", 4)) {
-            return 1;
-        }
-        if (same(tst[t], "exit", 4)) {
-            return 1;
-        }
-    }
-    if (n == 5) {
-        if (same(tst[t], "while", 5)) {
-            return 1;
-        }
-        if (same(tst[t], "break", 5)) {
-            return 1;
-        }
-        if (same(tst[t], "print", 5)) {
-            return 1;
-        }
-        if (same(tst[t], "putc", 5)) {
-            return 1;
-        }
-    }
-    if (n == 6) {
-        if (same(tst[t], "return", 6)) {
-            return 1;
-        }
-    }
-    if (n == 8) {
-        if (same(tst[t], "continue", 8)) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
+/* 全局初值：只允许常量，因为它是 .data 里的一个字，没有代码去算它。 */
 int parse_num() {
     int neg;
     int v;
@@ -149,6 +106,8 @@ int parse_num() {
     return v;
 }
 
+/* 全局声明：int g; / int g = 7; / int t[16]; / byte b[256];
+ * 数组一律零初始化，落在 .bss；标量带初值落在 .data。 */
 int parse_global(int is_byte, int name) {
     int g;
     int count;
@@ -162,6 +121,14 @@ int parse_global(int is_byte, int name) {
         }
         count = tval[cp];
         cp = cp + 1;
+        /* 上界 2 M 个元素：int 数组就是 8 MB，超过 4 MB 的地址空间就是垃圾。
+         * 这个界限与阶段一 zlang/parser.py 完全一致。 */
+        if (count <= 0) {
+            fatal("array size must be positive");
+        }
+        if (count > 2097152) {
+            fatal("array size too large");
+        }
         need_op(OP_RK);
     } else {
         if (cur_op(OP_ASN)) {
@@ -178,6 +145,8 @@ int parse_global(int is_byte, int name) {
     return g;
 }
 
+/* 参数表建成单链：nc[func] 是头，nf 一路串下去。
+ * 参数顺序就是槽号顺序（第 k 个参数在 -4*(k+1)(s0)），语义阶段直接复用。 */
 int parse_params() {
     int first;
     int last;
@@ -225,6 +194,7 @@ int parse_function(int is_byte, int name) {
     return f;
 }
 
+/* 顶层循环。全局变量和函数各用一条 nf 链，互不干扰。 */
 int parse_program() {
     int prog;
     int first_g;
@@ -265,11 +235,17 @@ int parse_program() {
     return prog;
 }
 
+/* 语句块。depth 在这里和 parse_stmt 一起兜住嵌套深度：
+ * 大括号套 40 层就是病态输入，不是程序。 */
 int parse_block() {
     int b;
     int first;
     int last;
     int s;
+    if (depth >= DEPTH_MAX) {
+        fatal("statements are nested too deeply");
+    }
+    depth = depth + 1;
     need_op(OP_LB);
     first = 0 - 1;
     last = 0 - 1;
@@ -288,5 +264,6 @@ int parse_block() {
     cp = cp + 1;
     b = node_new(N_BLOCK);
     na[b] = first;
+    depth = depth - 1;
     return b;
 }

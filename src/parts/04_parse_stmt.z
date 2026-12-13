@@ -1,4 +1,28 @@
+/* 语句与表达式。
+ *
+ * 语句层没有歧义：第一个记号就决定了走向（类型/if/while/return/break/
+ * continue/块/表达式），所以是一遍一记号的前瞻，不需要符号表参与。
+ *
+ * 表达式层是一个运算符一层函数的优先级下降：or -> and -> eq -> rel ->
+ * add -> mul -> unary -> postfix -> primary。左结合用 while 循环吃掉同层，
+ * 右结合（前缀一元）用递归。这样七层加起来的代码量比一张优先级表还小，
+ * 而且和 docs/language.md 里的文法是一对一的关系。
+ */
+
+/* 深度闸门。parse_stmt / parse_block / parse_expr 共用 depth：
+ * 一条语法路径上最多 DEPTH_MAX 层，等价于最多 128 KB 栈，不会撞到 0x3ffff0。 */
 int parse_stmt() {
+    int s;
+    if (depth >= DEPTH_MAX) {
+        fatal("statements are nested too deeply");
+    }
+    depth = depth + 1;
+    s = parse_stmt_1();
+    depth = depth - 1;
+    return s;
+}
+
+int parse_stmt_1() {
     int s;
     int node;
     int cond;
@@ -86,6 +110,8 @@ int parse_stmt() {
         need_op(OP_SEMI);
         return node_new(N_CONTINUE);
     }
+    /* 赋值不是表达式：先按表达式解析左边，看到 '=' 才升级成 N_ASSIGN。
+     * 于是 a = b = c 在第二层就撞上"期望分号"，天然不合法，不需要额外规则。 */
     value = parse_expr();
     if (cur_op(OP_ASN)) {
         cp = cp + 1;
@@ -274,6 +300,7 @@ int parse_args() {
     return first;
 }
 
+/* 后缀：只允许下标，且可以连写 a[i][j]（左侧是 byte 指针时才有意义）。 */
 int parse_postfix() {
     int node;
     int index;
@@ -292,6 +319,8 @@ int parse_postfix() {
     return node;
 }
 
+/* 原子。字符串只记记号下标，字符串池在 collect_strings 里统一编号：
+ * 这样同一个字面量在两遍编译里拿到同一个 .rodata 标签。 */
 int parse_primary() {
     int node;
     int t;
@@ -312,7 +341,6 @@ int parse_primary() {
         t = cp;
         cp = cp + 1;
         node = node_new(N_STR);
-        na[node] = t;
         na[node] = t;
         return node;
     }
@@ -375,6 +403,17 @@ int parse_primary() {
     return 0;
 }
 
+/* 表达式的唯一入口。括号、下标、实参、条件、初值全走这里，
+ * 所以深度闸门只需要守这一处就能拦住"括号套括号"和"长表达式"。
+ * 注意左结合的长链（a+b+c+...）在 parse_add 里是循环，不消耗深度；
+ * 但语义和代码生成阶段会按树递归，所以 DEPTH_MAX 在 sem_expr 里还要再守一次。 */
 int parse_expr() {
-    return parse_or();
+    int v;
+    if (depth >= DEPTH_MAX) {
+        fatal("expression is nested too deeply");
+    }
+    depth = depth + 1;
+    v = parse_or();
+    depth = depth - 1;
+    return v;
 }

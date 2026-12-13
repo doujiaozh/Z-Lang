@@ -1,3 +1,11 @@
+/* 词法层：字节流 -> 记号数组。不建树，不做语义，不做名字解析。
+ *
+ * src 是整份源码；spos 是游标；lin/col 只在报错时有用。
+ * 注释在这里被吃掉，根本不会成为记号 —— 这是刻意的设计：注释不是语法，
+ * 是词法噪声。它一旦进了 AST，自举的字节级一致性就要额外维护，
+ * 而现在两遍编译产生同一个记号流，注释怎么写都不影响输出。
+ */
+
 int peekc() {
     if (spos >= srcn) {
         return 0;
@@ -21,6 +29,8 @@ int takec() {
     return c;
 }
 
+/* src[p..p+n) 是否恰好是 NUL 结尾的字符串 s。
+ * 先比长度再看 s[n]，于是 "int" 与 "intx" 不会被认错。 */
 int same(int p, byte s, int n) {
     int i;
     i = 0;
@@ -50,6 +60,8 @@ int tokadd(int kind, int value, int start, int len) {
     return ntok - 1;
 }
 
+/* 关键字：先按长度分桶，再逐字节比。11 个关键字用不上哈希表，
+ * 也不该为此多加一个数据段。 */
 int kwlook(int p, int n) {
     if (n == 2) {
         if (same(p, "if", 2)) {
@@ -102,6 +114,8 @@ int kwlook(int p, int n) {
     return 0;
 }
 
+/* 字符串记号不存解码后的字节，只存 src 里的区间：转义序列原样留着，
+ * 由汇编器的 .asciz 去解释。于是 "\n" 从源码到 .rodata 只被解释一次。 */
 int scan_string() {
     int start;
     int inner;
@@ -174,6 +188,8 @@ int esc_val(int c) {
     return 0 - 1;
 }
 
+/* 字符常量当场求值成整数，直接进 tval。字符串和字符的区别就在这里：
+ * 一个留源码区间，一个留数值。 */
 int scan_char() {
     int c;
     int value;
@@ -203,6 +219,8 @@ int scan_char() {
     return 0;
 }
 
+/* 十进制。溢出不做检查：字面量上限 2^31-1 是给阶段一守的，
+ * 阶段二遇到的都是已经被接收过的源码。 */
 int scan_number() {
     int value;
     int start;
@@ -231,6 +249,9 @@ int scan_ident() {
     return 0;
 }
 
+/* 运算符。-、*、/ 后面跟什么都不会被误判成注释：注释在 skip_trivia 里
+ * 就已经被吃干净了，所以这里看到 / 一定是除号。
+ * & 与 | 是 Z-Lang 故意不支持的单目位运算，报错要指出是哪一个。 */
 int scan_op() {
     int c;
     int d;
@@ -303,12 +324,6 @@ int scan_op() {
         return 0;
     }
     if (c == 47) {
-        if (d == 47) {
-            die("no comment syntax");
-        }
-        if (d == 42) {
-            die("no comment syntax");
-        }
         tokadd(TK_OP, OP_SLASH, start, 1);
         return 0;
     }
@@ -352,6 +367,65 @@ int scan_op() {
     return 0;
 }
 
+/* 空白与注释：两者都产出零个记号。
+ *   行注释：两个斜线到行尾。
+ *   块注释：斜线星号到第一个星号斜线对，不嵌套（嵌套要多一层词法状态，收益为零）。
+ * 注释里的换行照样让 lin/col 前进，所以注释之后的报错行号仍然准确。 */
+int skip_trivia() {
+    int c;
+    int d;
+    int slin;
+    int scol;
+    while (spos < srcn) {
+        c = peekc();
+        if (is_space(c)) {
+            takec();
+        } else if (c == 47) {
+            d = 0;
+            if (spos + 1 < srcn) {
+                d = src[spos + 1];
+            }
+            if (d == 47) {
+                takec();
+                takec();
+                while (spos < srcn) {
+                    if (peekc() == 10) {
+                        break;
+                    }
+                    takec();
+                }
+            } else if (d == 42) {
+                slin = lin;
+                scol = col;
+                takec();
+                takec();
+                while (1) {
+                    if (spos >= srcn) {
+                        lin = slin;
+                        col = scol;
+                        fatal("unterminated block comment");
+                    }
+                    if (peekc() == 42) {
+                        if (spos + 1 < srcn) {
+                            if (src[spos + 1] == 47) {
+                                takec();
+                                takec();
+                                break;
+                            }
+                        }
+                    }
+                    takec();
+                }
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    return 0;
+}
+
 int lex() {
     int c;
     lin = 1;
@@ -359,15 +433,7 @@ int lex() {
     spos = 0;
     ntok = 0;
     while (1) {
-        while (1) {
-            if (spos >= srcn) {
-                break;
-            }
-            if (!is_space(peekc())) {
-                break;
-            }
-            takec();
-        }
+        skip_trivia();
         if (spos >= srcn) {
             tokadd(TK_EOF, 0, 0, 0);
             return 0;

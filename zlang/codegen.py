@@ -18,6 +18,8 @@ ARGUMENT_REGISTERS = ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"]
 
 FRAME_SIZE = 1024
 
+LOOP_DEPTH_LIMIT = 40
+
 SYMBOL_GLOBAL = 1
 
 WORD_SIZE = 4
@@ -177,6 +179,8 @@ class CodeGenerator:
         if isinstance(node, ast.While):
             continue_label = self.new_label("while")
             break_label = self.new_label("endwhile")
+            if len(self.break_labels) >= LOOP_DEPTH_LIMIT:
+                self.error("loops are nested more than %d deep" % LOOP_DEPTH_LIMIT, node)
             self.label(continue_label)
             self.emit_expression(node.condition)
             self.emit("beq a0, zero, %s" % break_label)
@@ -394,15 +398,7 @@ class CodeGenerator:
             return
         if operator == "/":
             if self.m_ext:
-                self.emit("bne a0, zero, __z_mdiv_%d" % self.label_counter)
-                self.emit("j __z_mdiv_zero_%d" % self.label_counter)
-                self.raw("__z_mdiv_%d:" % self.label_counter)
-                self.emit(M_EXT_DIVIDE)
-                self.emit("j __z_mdiv_done_%d" % self.label_counter)
-                self.raw("__z_mdiv_zero_%d:" % self.label_counter)
-                self.emit("li a0, 0")
-                self.raw("__z_mdiv_done_%d:" % self.label_counter)
-                self.label_counter += 1
+                self.emit_m_divmod(M_EXT_DIVIDE, "mdiv")
                 return
             self.emit("mv a1, a0")
             self.emit("mv a0, t0")
@@ -410,15 +406,7 @@ class CodeGenerator:
             return
         if operator == "%":
             if self.m_ext:
-                self.emit("bne a0, zero, __z_mrem_%d" % self.label_counter)
-                self.emit("j __z_mrem_zero_%d" % self.label_counter)
-                self.raw("__z_mrem_%d:" % self.label_counter)
-                self.emit(M_EXT_REMAINDER)
-                self.emit("j __z_mrem_done_%d" % self.label_counter)
-                self.raw("__z_mrem_zero_%d:" % self.label_counter)
-                self.emit("li a0, 0")
-                self.raw("__z_mrem_done_%d:" % self.label_counter)
-                self.label_counter += 1
+                self.emit_m_divmod(M_EXT_REMAINDER, "mrem")
                 return
             self.emit("mv a1, a0")
             self.emit("mv a0, t0")
@@ -447,6 +435,31 @@ class CodeGenerator:
             self.emit("sltu a0, zero, a0")
             return
         self.error("unsupported binary operator '%s'" % operator, node)
+
+    def emit_m_divmod(self, mnemonic, prefix):
+        """Emit one M extension division with an explicit divide by zero path.
+
+        RV32M leaves the divide by zero result implementation defined, so the
+        compiler refuses to depend on it: the zero case jumps straight to a
+        literal 0, which is bit for bit what ``__z_div`` and ``__z_rem`` return
+        on the pure RV32I path.  Both images agree on every input, including
+        ``INT_MIN / -1``, which the hardware answers with ``INT_MIN`` anyway.
+
+        Label budget: three ids per operation, taken from the same counter the
+        bootstrap compiler uses, so ``-m`` and ``--set zcc_m_ext=1`` emit the
+        same text.
+        """
+        main_label = self.label_counter + 1
+        zero_label = main_label + 1
+        done_label = main_label + 2
+        self.label_counter = done_label
+        self.emit("beq a0, zero, __z_%s_zero_%d" % (prefix, zero_label))
+        self.raw("__z_%s_%d:" % (prefix, main_label))
+        self.emit(mnemonic)
+        self.emit("j __z_%s_done_%d" % (prefix, done_label))
+        self.raw("__z_%s_zero_%d:" % (prefix, zero_label))
+        self.emit("li a0, 0")
+        self.raw("__z_%s_done_%d:" % (prefix, done_label))
 
     def emit_logical_and(self, node):
         false_label = self.new_label("and_false")

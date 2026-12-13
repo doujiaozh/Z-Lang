@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from zlang.driver import assemble_source, build_program, default_linker_script
-from zlang.driver import link_object, objcopy_binary
+from zlang.driver import emulator_command, link_object, objcopy_binary
 from zlang.driver import read_source, require_emulator, write_text
 
 WORK = ROOT / "build" / "bootstrap"
@@ -21,7 +21,7 @@ def ensure(path):
 
 def run_zcc(binary, source, output):
     completed = subprocess.run(
-        [require_emulator(), "--max-steps", MAX_STEPS, "--input", str(source), str(binary)],
+        emulator_command() + ["--max-steps", MAX_STEPS, "--input", str(source), str(binary)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=3600,
@@ -46,7 +46,7 @@ def build_from_assembly(assembly, directory, stem):
 
 def main():
     ensure(WORK)
-    emulator = require_emulator()
+    require_emulator()
     compiler_source = ROOT / "src" / "zcc.z"
     test_source = ROOT / "tests" / "programs" / "fib.z"
 
@@ -83,7 +83,7 @@ def main():
 
     fib_binary = build_from_assembly(fib_stage2_asm, WORK / "fib2", "fib2")
     completed = subprocess.run(
-        [emulator, str(fib_binary)],
+        emulator_command() + [str(fib_binary)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=120,

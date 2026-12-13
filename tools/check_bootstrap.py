@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from zlang.driver import build_program, compile_source, read_source, require_emulator, run_binary, tool_path
+from zlang.driver import build_program, emulator_command, read_source
 
 WORK = ROOT / "build" / "stage3"
 
@@ -17,10 +17,11 @@ def ensure(path):
 
 def run_zcc(zcc_binary, source_path, output_path):
     completed = subprocess.run(
-        [require_emulator(), "--max-steps", "80000000", "--input", str(source_path), str(zcc_binary)],
+        emulator_command() + ["--max-steps", "900000000", "--input", str(source_path),
+                              str(zcc_binary)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        timeout=900,
+        timeout=3600,
     )
     with open(output_path, "wb") as handle:
         handle.write(completed.stdout)

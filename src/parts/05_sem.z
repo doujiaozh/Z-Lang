@@ -1,3 +1,15 @@
+/* 语义层：名字解析、作用域、栈槽分配、调用签名。
+ *
+ * 这一层的输出不是"新的树"，而是把结果写回语法树节点的空槽：
+ *   N_IDENT  : nb=符号种类(S_*)  nc=槽号或全局下标  nd=is_byte
+ *   N_CALL   : nc=返回类型 is_byte（决定 .size 0 还是 4 的寻址）
+ *   N_DECL   : nc=局部槽号
+ * 代码生成阶段因此不需要任何符号表，读槽就能发射指令。
+ *
+ * 作用域是"栈 + 水位"：sbl[] 记每个块进入时的符号栈水位，出块时 nsym/nslot
+ * 回退到水位。于是内层遮蔽外层、相邻块复用槽号，全都是副作用而非特例。
+ */
+
 int tok_eq(int a, int b) {
     int i;
     if (tln[a] != tln[b]) {
@@ -20,6 +32,9 @@ int sem_err(int t, byte msg) {
     return 0;
 }
 
+/* 全局与函数都是小表（<= 220 / 160），线性扫描加长度预筛就够了。
+ * 真正的热点是 sym_find（每个标识符都要查），它从栈顶往下扫，
+ * 命中的通常就是最近的声明。 */
 int find_global(int tok) {
     int i;
     i = 0;
@@ -70,6 +85,8 @@ int sym_find(int tok) {
     return 0 - 1;
 }
 
+/* 槽号就是帧内的字偏移序号：第 k 个槽在 -4*(k+1)(s0)。
+ * 上限与阶段一一致（200），否则同一程序会在两个阶段里一个能编、一个编不过。 */
 int new_slot(int tok) {
     int s;
     s = nslot;
@@ -80,6 +97,8 @@ int new_slot(int tok) {
     return s;
 }
 
+/* 声明：先查同块重名（只查到本块水位为止），再要槽。
+ * 跨块同名是允许的：那是遮蔽，槽号会被复用。 */
 int sem_declare(int node) {
     int tok;
     int start;
@@ -109,7 +128,7 @@ int sem_block(int node) {
     int s;
     start = nsym;
     keep = nslot;
-    if (nbl >= 24) {
+    if (nbl >= MAX_BLK) {
         die("blocks nested too deeply");
     }
     sbl[nbl] = start;
@@ -125,7 +144,19 @@ int sem_block(int node) {
     return 0;
 }
 
+/* 语句层深度闸门：if/else 链和嵌套块都会递归，与解析层同一把尺子。 */
 int sem_stmt(int node) {
+    int r;
+    if (depth >= DEPTH_MAX) {
+        fatal("statements are nested too deeply");
+    }
+    depth = depth + 1;
+    r = sem_stmt_1(node);
+    depth = depth - 1;
+    return r;
+}
+
+int sem_stmt_1(int node) {
     int k;
     int s;
     k = nk[node];
@@ -173,6 +204,8 @@ int sem_stmt(int node) {
     return 0;
 }
 
+/* 左值：只能是名字或下标。数组整体赋值被挡住 —— 数组名求值出来是首地址，
+ * 赋给它是把一个整数写进符号，没有意义。 */
 int sem_lvalue(int node) {
     int k;
     int sym;
@@ -202,13 +235,58 @@ int sem_lvalue(int node) {
     }
     if (k == N_INDEX) {
         sem_expr(na[node]);
+        sem_check_sub(na[node]);
         return sem_expr(nb[node]);
     }
     sem_err(0, "invalid assignment target");
     return 0;
 }
 
+/* 下标基址必须是"地址"而不是"值"：
+ *   - 字符串字面量：.rodata 里的地址
+ *   - 全局数组：.bss/.data 里的地址
+ *   - byte 标量或 byte 参数：byte 就是这个语言的字节指针
+ * int 标量没有地址可言，若把它当基址去缩放，就会静默算出一个野地址 ——
+ * 所以在语义阶段就拒掉，而不是让它在运行时踩内存。
+ * 阶段一的 zlang/semantic.py 有同一条规则。 */
+int sem_check_sub(int base) {
+    int g;
+    if (nk[base] == N_STR) {
+        return 0;
+    }
+    if (nk[base] == N_IDENT) {
+        if (nb[base] == S_GLOBAL) {
+            g = nc[base];
+            if (gne[g] > 0) {
+                return 0;
+            }
+            if (gby[g] == 1) {
+                return 0;
+            }
+            sem_err(na[base], "an int scalar has no elements");
+        }
+        if (nd[base] == 1) {
+            return 0;
+        }
+        sem_err(na[base], "an int scalar has no elements");
+    }
+    sem_err(0, "a subscript needs a name or a string literal");
+    return 0;
+}
+
+/* 表达式层深度闸门：左结合长链在树上是深链，递归走它就会吃栈。 */
 int sem_expr(int node) {
+    int r;
+    if (depth >= DEPTH_MAX) {
+        fatal("expression is nested too deeply");
+    }
+    depth = depth + 1;
+    r = sem_expr_1(node);
+    depth = depth - 1;
+    return r;
+}
+
+int sem_expr_1(int node) {
     int k;
     int sym;
     int g;
@@ -243,6 +321,7 @@ int sem_expr(int node) {
     }
     if (k == N_INDEX) {
         sem_expr(na[node]);
+        sem_check_sub(na[node]);
         return sem_expr(nb[node]);
     }
     if (k == N_CALL) {
@@ -292,6 +371,8 @@ int sem_expr(int node) {
     return 0;
 }
 
+/* 进入函数：清空符号栈、块栈、槽计数，然后把参数按顺序占住 0..n-1 号槽。
+ * 参数顺序 = 槽号顺序，prologue 里的 sw aK, -4*(K+1)(s0) 就是它的镜像。 */
 int sem_function(int node) {
     int p;
     int tok;
@@ -299,6 +380,8 @@ int sem_function(int node) {
     nsym = 0;
     nbl = 0;
     nslot = 0;
+    nloop = 0;
+    depth = 0;
     p = nc[node];
     while (p >= 0) {
         tok = na[p];
@@ -308,20 +391,26 @@ int sem_function(int node) {
     return sem_block(nd[node]);
 }
 
+/* 两遍收集：
+ *   1) 把所有全局和函数的**名字**登记下来 —— 函数因此可以前向引用；
+ *   2) 再逐个函数做符号解析。
+ * 重名在这里就被挡住：汇编器虽然也会报重复标签，但那是在链接期，
+ * 而且报的是 .s 的行号，对用户毫无意义。 */
 int sem_run(int prog) {
     int g;
     int f;
     int p;
     int cnt;
-    int dup;
     g = na[prog];
     while (g >= 0) {
+        if (find_global(na[g]) >= 0) {
+            sem_err(na[g], "duplicate global name");
+        }
         nglob = nglob + 1;
         if (nglob > MAX_GLOBAL) {
             sem_err(na[g], "too many globals");
         }
         gn[nglob - 1] = na[g];
-        gl[nglob - 1] = 0;
         gby[nglob - 1] = nb[g];
         gne[nglob - 1] = nc[g];
         gin[nglob - 1] = nd[g];
@@ -329,14 +418,15 @@ int sem_run(int prog) {
     }
     f = nb[prog];
     while (f >= 0) {
+        if (find_func(na[f]) >= 0) {
+            sem_err(na[f], "duplicate function name");
+        }
         nfun = nfun + 1;
         if (nfun > MAX_FUNC) {
             sem_err(na[f], "too many functions");
         }
         fno[nfun - 1] = na[f];
         fby[nfun - 1] = nb[f];
-        fbd[nfun - 1] = nd[f];
-        fpr[nfun - 1] = nc[f];
         cnt = 0;
         p = nc[f];
         while (p >= 0) {

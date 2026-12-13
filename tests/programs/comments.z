@@ -1,0 +1,37 @@
+/* 注释与整数边界的回归测试。
+ *
+ * 三件事在这里被钉死：
+ *   1. 行注释与块注释在词法层就被丢弃，放在任何位置都不影响编译结果；
+ *   2. 字符串里的斜线不是注释；
+ *   3. INT_MIN 的打印、除法、取模、乘法在 RV32I 与 M 扩展两种口径下一致。
+ */
+int MAXV = 2147483647;   // 行注释：一直吃到行尾
+int table[4]; /* 块注释 */ int seed = 7;
+
+// 整行都是注释
+
+int twice(int v) {
+    return v * 2; // 尾随注释
+}
+
+int main() {
+    int value;
+    value = 0 - MAXV - 1;
+    print("min=", value, "\n");
+    print("min/2=", value / 2, "\n");
+    print("min%10=", value % 10, "\n");
+    print("min*-1=", value * (0 - 1), "\n");
+    value = 100 /* 运算符中间也可以放 */ / 4;
+    print("100/4=", value, "\n");
+    table[0] = twice(seed);
+    table[1] = table[0] + 1;
+    print("table=", table[0], ",", table[1], "\n");
+    value = 0;
+    while (value < 3) { // 循环
+        value = value + 1;
+    }
+    print("loop=", value, "\n");
+    print("slash=", 7 / 2, "\n"); // 7/2 不是注释
+    print("a//b", "c/*d", "\n");
+    return 0;
+}

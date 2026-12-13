@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from typing import List, Mapping, Optional, Sequence, Tuple, TypedDict, Union
 
 from .errors import ToolNotFoundError, ZLangError
@@ -210,9 +211,24 @@ def require_emulator() -> str:
     raise ToolNotFoundError(
         "找不到 RISC-V 模拟器 '{names}'。\n"
         "{detail}\n"
-        "请把模拟器加入 PATH，或设置环境变量 {env} 指向 rv32emu 可执行文件。".format(
+        "请把模拟器加入 PATH，或设置环境变量 {env} 指向 rv32emu 可执行文件"
+        "（也可以指向仓库自带的 tools/rv32sim.py）。".format(
             names="'、'".join(EMULATOR_NAMES), detail=detail, env=EMULATOR_ENV)
     )
+
+
+def emulator_command() -> List[str]:
+    """Return the argv prefix that starts the emulator.
+
+    ``ZLANG_EMULATOR`` may name either a native executable or a Python script;
+    the latter is launched with the interpreter that is already running the
+    toolchain, which is what makes ``tools/rv32sim.py`` usable everywhere
+    Python is.
+    """
+    path = require_emulator()
+    if path.lower().endswith(".py"):
+        return [sys.executable, path]
+    return [path]
 
 
 def read_source(path: PathLike) -> str:
@@ -231,9 +247,30 @@ def write_text(path: PathLike, text: str) -> None:
 
 
 def parse_source(source: str, path: str = "") -> ast.Program:
-    """Parse and resolve ``source``, returning the resolved program tree."""
-    program = parse(source, path)
-    return resolve(program, path)
+    """Parse and resolve ``source``, returning the resolved program tree.
+
+    The front end is recursive descent, so a pathological input can exhaust the
+    interpreter stack before any limit inside the compiler fires.  That is still
+    a diagnostic, not a crash: it is reported like every other error.
+    """
+    try:
+        program = parse(source, path)
+        return resolve(program, path)
+    except RecursionError:
+        raise ZLangError("input is nested too deeply", path=path)
+
+
+def check_overrides(program: ast.Program, overrides: Optional[Mapping[str, int]],
+                    path: str = "") -> None:
+    """Reject ``--set`` names that cannot possibly change the emitted image."""
+    if not overrides:
+        return
+    for name in sorted(overrides):
+        declaration = program.globals_by_name.get(name)
+        if declaration is None:
+            raise ZLangError("--set names no global variable: " + name, path=path)
+        if declaration.element_count > 0:
+            raise ZLangError("--set cannot override the array " + name, path=path)
 
 
 def compile_source(
@@ -244,6 +281,7 @@ def compile_source(
 ) -> str:
     """Compile ``source`` to RISC-V assembly text."""
     program = parse_source(source, path)
+    check_overrides(program, overrides, path)
     return generate(program, path, m_ext=m_ext, overrides=overrides)
 
 
@@ -408,7 +446,7 @@ def run_binary(
     extra: Optional[Sequence[str]] = None,
 ) -> "subprocess.CompletedProcess[bytes]":
     """Run ``binary_path`` on the RISC-V emulator."""
-    command: List[str] = [require_emulator()]
+    command: List[str] = emulator_command()
     if extra:
         command.extend(extra)
     command.append(os.fspath(binary_path))

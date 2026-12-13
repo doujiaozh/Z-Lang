@@ -1,3 +1,12 @@
+/* 输出层：把汇编文本写进 obuf，攒够一窗再用一次 print(obuf) 刷出去。
+ *
+ * 为什么不是直接 putc：一次 putc 在运行时是「取下标、写字节、判满、可能 ecall」，
+ * 而这里每输出一个字节就要走一遍。攒批之后，编译 zcc.z 的 33 万字节输出只需要
+ * 几次 write 系统调用，整个自举的耗时几乎全花在前端，而不是 I/O 上。
+ *
+ * 所有行函数都返回 int（恒为 0）。语言没有 void，返回 0 是"无返回值"的写法。
+ */
+
 int putb(int c) {
     if (outn >= MAX_OUT - 8) {
         obuf[outn] = 0;
@@ -13,6 +22,7 @@ int putnl() {
     return putb(10);
 }
 
+/* 打印 NUL 结尾的字节串。byte 参数就是字节指针，s[i] 按 1 字节步进。 */
 int putzs(byte s) {
     int i;
     i = 0;
@@ -23,6 +33,7 @@ int putzs(byte s) {
     return 0;
 }
 
+/* 原样吐出记号的源码片段（tst/tln 就是记号在 src 里的视图）。 */
 int puttok(int t) {
     int i;
     int p;
@@ -35,18 +46,7 @@ int puttok(int t) {
     return 0;
 }
 
-int putasc(int t) {
-    int i;
-    int p;
-    p = tst[t];
-    i = 0;
-    while (i < tln[t]) {
-        putb(src[p + i]);
-        i = i + 1;
-    }
-    return 0;
-}
-
+/* 无符号十进制。调用者保证 v >= 0。 */
 int putuint(int v) {
     int n;
     int d;
@@ -68,9 +68,14 @@ int putuint(int v) {
     return 0;
 }
 
+/* 有符号十进制。INT_MIN 的相反数还是自己（0x80000000），所以必须单独处理，
+ * 否则 0 - v 仍是负数、循环一次都不进，只会印出一个孤零零的负号。 */
 int putint(int v) {
     if (v < 0) {
         putb(45);
+        if (v == 0 - 2147483647 - 1) {
+            return putzs("2147483648");
+        }
         return putuint(0 - v);
     }
     return putuint(v);
@@ -88,24 +93,14 @@ int em(byte s) {
     return putnl();
 }
 
-int emi(byte s) {
-    indent();
-    putzs(s);
-    return putnl();
-}
-
-int em2(byte a, byte b) {
-    putzs(a);
-    putzs(b);
-    return putnl();
-}
-
+/* 前缀 + 整数 + 换行：标签号、槽偏移、数组字节数都走这里。 */
 int emn(byte a, int v) {
     putzs(a);
     putint(v);
     return putnl();
 }
 
+/* 前缀 + 整数 + "(s0)"：全部局部量访存都长这样，-4*(k+1)(s0)。 */
 int emsl(byte a, int v) {
     putzs(a);
     putint(v);
@@ -113,18 +108,15 @@ int emsl(byte a, int v) {
     return putnl();
 }
 
-int emsec(byte a) {
-    indent();
-    putzs(a);
-    return putnl();
-}
-
+/* 指令 + 记号原文：call/la/j 后面跟用户标识符时用它。 */
 int emt(byte a, int t) {
     putzs(a);
     puttok(t);
     return putnl();
 }
 
+/* 标签名 = __z_l<id>_<类别>。id 全局唯一，类别只为人眼服务，
+ * 所以两遍生成完全不会撞名，也不需要符号表去重。 */
 int putlabel(int id) {
     putzs("__z_l");
     putint(id);
@@ -155,6 +147,9 @@ int putlabel(int id) {
 }
 
 int lab_new(int code) {
+    if (nlab + 1 >= MAX_LAB) {
+        die("too many labels; the function is too large");
+    }
     nlab = nlab + 1;
     lnt[nlab] = code;
     return nlab;
@@ -184,6 +179,7 @@ int lab_bne(int id) {
     return putnl();
 }
 
+/* 字符串常量标签。用池下标而不是计数器，因为标签必须和 .rodata 里的顺序一致。 */
 int putlab(int t) {
     putzs("__z_str_");
     putint(t);
@@ -211,6 +207,8 @@ int flush() {
     return 0;
 }
 
+/* 硬错误：没有位置信息（容量溢出、内部不变量被破）。缓冲区必须先冲刷，
+ * 否则用户看到的错误会和半截汇编粘在一起。 */
 int die(byte msg) {
     flush();
     print("zlang: ", msg, "\n");
@@ -218,6 +216,7 @@ int die(byte msg) {
     return 0;
 }
 
+/* 带位置的硬错误。lin/col 是词法游标，指向"当前正在看的字节"。 */
 int fatal(byte msg) {
     flush();
     print("zlang: ", lin, ":", col, ": ", msg, "\n");
@@ -225,6 +224,7 @@ int fatal(byte msg) {
     return 0;
 }
 
+/* 带位置的硬错误，并把肇事记号原文贴出来。 */
 int fatal_tok(byte msg) {
     flush();
     print("zlang: ", tli[cp], ":", tco[cp], ": ", msg, " but found '");
@@ -234,6 +234,11 @@ int fatal_tok(byte msg) {
     return 0;
 }
 
+/* ---- 字符分类 -------------------------------------------------------------
+ * 手写而不是查表：源码是字节流，分类只跑在词法阶段，几个比较就能让分支预测器
+ * 全中；表要多吃 256 字节 .rodata，换来的收益为零。
+ * 注意只认 ASCII：标识符不许 UTF-8，注释里随便写中文没关系（注释在词法层被丢弃）。
+ */
 int is_digit(int c) {
     if (c >= 48) {
         if (c <= 57) {

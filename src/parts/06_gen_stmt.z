@@ -1,3 +1,25 @@
+/* 语句代码生成与整个编译单元的组织。
+ *
+ * 帧布局（每个函数固定 1024 字节，一律如此，没有例外）：
+ *
+ *       高地址
+ *       +------------------+  <- 调用者的 sp
+ *       | 返回地址 ra      |  +4
+ *       | 调用者的 s0      |  +0    <- 新的 s0（mv s0, sp 之后）
+ *       +------------------+  <- s0
+ *       | 槽 0  = 参数 0   |  -4
+ *       | 槽 1  = 参数 1   |  -8
+ *       | ...              |
+ *       | 槽 k  = 局部量   |  -4*(k+1)
+ *       |        (空隙)    |
+ *       +------------------+  <- s0 - 1024，新的 sp
+ *       | 表达式临时量     |  压在这之下，函数返回时由 mv sp, s0 一次性回收
+ *       低地址
+ *
+ * 固定帧的代价是浪费（多数函数用不到 200 个字），换来的是：
+ * 任何 return 都能用同一条 mv sp, s0 收尾，不需要记录"当前压了几个临时量"。
+ */
+
 int gen_stmt(int node) {
     int k;
     int lab_else;
@@ -36,6 +58,10 @@ int gen_stmt(int node) {
         return 0;
     }
     if (k == N_WHILE) {
+        /* continue 跳回条件而不是循环体：条件里可能有副作用，跳过它就不是 while 了。 */
+        if (nloop >= MAX_BLK) {
+            die("loops nested too deeply");
+        }
         lab_top = lab_new(3);
         lab_end = lab_new(4);
         lab_here(lab_top);
@@ -80,6 +106,8 @@ int gen_stmt(int node) {
             }
             return emsl("    sw a0, ", slot_off(nc[t]));
         }
+        /* a[i] = v：基址、缩放后的下标、右值，三段依次压栈再收拢。
+         * 右值可能自己调用函数（会踩掉 t0/t1），所以三样东西都必须先在栈上。 */
         sz = elem_size(na[na[node]]);
         gen_expr(na[na[node]]);
         push_a0();
@@ -106,6 +134,8 @@ int gen_stmt(int node) {
     return 0;
 }
 
+/* 函数序言：保存 ra/s0、立帧、把 a0..a7 灌进 0..n-1 号槽。
+ * 参数槽位与 sem_function 里的分配顺序必须严格一致，这是"调用约定"的全部内容。 */
 int gen_function(int node) {
     int p;
     int n;
@@ -134,6 +164,7 @@ int gen_function(int node) {
     return restore();
 }
 
+/* 全局标量：.data 里一个字，初值就是汇编里的立即数（--set 覆盖过的值也在这里定死）。 */
 int gen_global_scalar(int i) {
     em("    .align 2");
     putglob(gn[i]);
@@ -141,6 +172,7 @@ int gen_global_scalar(int i) {
     return emn("    .word ", gin[i]);
 }
 
+/* 全局数组：.bss，零初始化。int 数组一个元素占 4 字节，byte 数组占 1 字节。 */
 int gen_global_array(int i) {
     em("    .align 2");
     putglob(gn[i]);
@@ -152,6 +184,8 @@ int gen_global_array(int i) {
     return emn("    .space ", q1);
 }
 
+/* 字符串池：.asciz 后面接记号原文，转义序列由汇编器解释。
+ * 注意 gen_expr 里的 N_STR 用的是 tval[token]（池下标），和这里的标签一一对应。 */
 int gen_strings() {
     int i;
     if (nstr == 0) {
@@ -163,7 +197,7 @@ int gen_strings() {
         putlab(i);
         putzs("    .asciz ");
         putb(34);
-        putasc(strt[i]);
+        puttok(strt[i]);
         putb(34);
         putnl();
         i = i + 1;
@@ -171,6 +205,9 @@ int gen_strings() {
     return 0;
 }
 
+/* 整个镜像的拼装顺序：
+ *   _start 头 / 各函数 / 运行时 / 字符串 / .data 标量 / .bss 数组
+ * 顺序在两次编译之间必须一致，否则 .s 就不是逐字节相同了 —— 这是自举的验收条件。 */
 int gen_all(int prog) {
     int f;
     int i;
@@ -229,6 +266,8 @@ int gen_all(int prog) {
     return 0;
 }
 
+/* 读源码：getc() 是运行时提供的 UART 读，返回 0 表示 EOF。
+ * 上限 MAX_SRC 是硬闸门：宁可拒绝输入，也不能越界写 .bss。 */
 int read_all() {
     int c;
     int n;
@@ -247,11 +286,15 @@ int read_all() {
     return 0;
 }
 
+/* 字符串池编号：按记号出现顺序扫一遍，同一个字面量在两遍编译里拿到同一个下标。 */
 int collect_strings() {
     int i;
     i = 0;
     while (i < ntok) {
         if (tk[i] == TK_STR) {
+            if (nstr >= MAX_STR) {
+                die("too many string literals");
+            }
             strt[nstr] = i;
             nstr = nstr + 1;
             tval[i] = nstr - 1;
@@ -261,6 +304,8 @@ int collect_strings() {
     return 0;
 }
 
+/* 全部编译器状态都是全局的，main 不持有任何上下文 ——
+ * 这不是偷懒，是为了让每个阶段都能被单独调用、单独观察。 */
 int main() {
     int prog;
     read_all();

@@ -10,6 +10,8 @@ TYPE_KEYWORDS = frozenset(["int", "byte"])
 
 MAX_PARAMS = 8
 
+DEPTH_LIMIT = 128
+
 COMPARISON_OPERATORS = frozenset(["==", "!=", "<", "<=", ">", ">="])
 
 
@@ -23,6 +25,21 @@ class Parser:
         self.globals = []
         self.global_names = {}
         self.function_names = {}
+        self.depth = 0
+
+    def enter(self):
+        """Bound the recursion depth of the descent.
+
+        The bootstrap compiler gives every function a 1024 byte frame, so an
+        unbounded descent is a stack overflow, not a diagnostic.  Both stages
+        use the same limit, so both reject the same pathological input.
+        """
+        self.depth += 1
+        if self.depth > DEPTH_LIMIT:
+            self.error("code is nested more than %d levels deep" % DEPTH_LIMIT)
+
+    def leave(self):
+        self.depth -= 1
 
     def current(self):
         return self.tokens[self.position]
@@ -193,6 +210,7 @@ class Parser:
 
     def parse_block(self):
         token = self.current()
+        self.enter()
         if not self.at_op("{"):
             self.error("expected '{' but found %s" % token.describe(), token)
         self.advance()
@@ -202,9 +220,16 @@ class Parser:
                 self.error("unterminated block", token)
             statements.append(self.parse_statement())
         self.advance()
+        self.leave()
         return ast.Block(statements, token.line, token.column)
 
     def parse_statement(self):
+        self.enter()
+        node = self.parse_statement_body()
+        self.leave()
+        return node
+
+    def parse_statement_body(self):
         token = self.current()
         if token.kind == "op" and token.value == ";":
             self.advance()
@@ -288,7 +313,10 @@ class Parser:
         return ast.Return(value, token.line, token.column)
 
     def parse_expression(self):
-        return self.parse_or()
+        self.enter()
+        node = self.parse_or()
+        self.leave()
+        return node
 
     def parse_or(self):
         left = self.parse_and()

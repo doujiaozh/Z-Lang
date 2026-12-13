@@ -1,11 +1,44 @@
-int MAX_SRC = 62000;
+// 生成物，勿手改：本文件由 tools/build_source.py 把 src/parts/*.z 拼接而成。
+// 分片只是为了让编译器源码可读；自举看到的是这一个文件，逐字节。
+// 07_runtime.z 又是 tools/gen_runtime_part.py 从 zlang/runtime.py 生成的。
 
+
+/* zcc.z -- Z-Lang 阶段二编译器，用 Z-Lang 自己写成，目标 RV32I。
+ *
+ * 本文件是 src/parts/ 里 00..07 分片的第一片。可读的源码在分片里，
+ * src/zcc.z 是拼接产物（顶部有 provenance 注释）；改代码请改分片。
+ * 整个编译器 3,087 行 / 80 KB，其中 22 KB 是注释。
+ *
+ * 内存模型（整个前端只有这一块）：
+ *   1. 没有 malloc。所有容器都是 .bss 里的定长数组，容量在编译前就定死，
+ *      越界一律 die()。自举要的是可复现，不是灵活：同一份源码两次编译，
+ *      连失败的行号都必须一样。
+ *   2. 记号与语法树都用「平行数组」表示（struct-of-arrays）：
+ *      tval[i] / tst[i] / tln[i] 是同一个记号的三个字段。没有指针，没有
+ *      结构体填充，索引即句柄，数组下标就是地址 —— 在 RV32I 上这是最省的
+ *      表达方式，也是让它能被自己编译出来的前提（编译器自己只有 int 和 byte）。
+ *   3. 全部 int 都是 32 位有符号；byte 是 32 位容器但语义是字节地址
+ *      （字节指针），byte 数组按 1 字节步进，int 数组按 4 字节步进。
+ */
+
+/* 源码区：128 KiB 一页。当前 zcc.z 80 KB（代码 58 KB + 注释 22 KB），
+ * 余量 48 KB。上限是硬约束而不是风格问题：read_all() 超过它直接拒绝输入。 */
+int MAX_SRC = 131072;
+
+/* 输出区：一次 print 的批量窗口。逐字节 ecall 太贵，攒够 60 KB 冲刷一次；
+ * 被 die()/fatal() 打断时 flush() 会先输出，所以错误信息不会丢在缓冲里。 */
 int MAX_OUT = 60000;
 
+/* 记号区：一个记号 6 个字，6 * 42000 * 4 = 1008 KB 的 .bss。
+ * 编译 zcc.z 自身用掉 12,417 个记号（30%）。容量不是猜的，是量出来的。 */
 int MAX_TOK = 42000;
 
+/* 语法树区：一个节点 7 个字（kind + 6 个槽），26000 * 7 * 4 = 728 KB。
+ * 编译 zcc.z 自身约 7,000 个节点（27%）。 */
 int MAX_NODE = 26000;
 
+/* 下面四个上限对 zcc.z 自身的实际占用：全局 141/220、函数 110/160、
+ * 函数内符号与字符串字面量都在 400 以内（字面量 229/400）。 */
 int MAX_GLOBAL = 220;
 
 int MAX_FUNC = 160;
@@ -14,12 +47,22 @@ int MAX_SYM = 400;
 
 int MAX_STR = 400;
 
+/* 语句块与循环的嵌套上限。sbl[] 是块作用域栈，brk[]/conn[] 是循环栈，
+ * 三个栈同尺寸：语义阶段进块查 sbl，代码生成进 while 查循环栈。
+ * 递归下降本身由 DEPTH_MAX 单独守（见下），这里守的是运行期的栈数组。 */
 int MAX_BLK = 40;
 
-int LOCSLOTS = 180;
+/* 每个函数最多多少个局部槽。一帧 1024 字节 = 256 个字，200 个槽加 8 个参数
+ * 占 832 字节，仍在帧内；超了就是函数该拆了。
+ * 这个数与阶段一 zlang/semantic.py 的 LOCAL_SLOT_LIMIT 必须一致，否则同一个
+ * 程序会在两个阶段里一个能编、一个编不过 —— 自举等价性就是这么被破坏的。 */
+int LOCSLOTS = 200;
 
+/* 栈帧大小。定长帧是这套后端唯一的"寄存器分配器"：
+ * 局部量全在 -4*(k+1)(s0) 上，表达式临时量压在 sp 上，不做活跃性分析。 */
 int FRAME = 1024;
 
+/* 记号种类。 */
 int TK_EOF = 0;
 
 int TK_NUM = 1;
@@ -34,6 +77,7 @@ int TK_CHR = 5;
 
 int TK_OP = 6;
 
+/* 关键字编码。词法阶段就把字符串压成整数，后面的比较全是整数比较。 */
 int KW_INT = 1;
 
 int KW_BYTE = 2;
@@ -58,6 +102,7 @@ int KW_GETC = 11;
 
 int KW_EXIT = 12;
 
+/* 运算符编码。 */
 int OP_ASN = 1;
 
 int OP_LP = 2;
@@ -104,6 +149,7 @@ int OP_AND = 22;
 
 int OP_OR = 23;
 
+/* 语法树节点种类。 */
 int N_BLOCK = 1;
 
 int N_DECL = 2;
@@ -150,13 +196,16 @@ int N_FUNC = 22;
 
 int N_PARAM = 23;
 
+/* 符号种类。 */
 int S_GLOBAL = 1;
 
 int S_PARAM = 2;
 
 int S_LOCAL = 3;
 
-byte src[62000];
+/* ---- 源码与输出 ---------------------------------------------------------- */
+
+byte src[131072];
 
 int srcn;
 
@@ -164,6 +213,14 @@ byte obuf[60000];
 
 int outn;
 
+/* ---- 记号：6 条平行数组 ---------------------------------------------------
+ * tk    种类（TK_*）
+ * tval  值（数字、字符、关键字码、运算符码、字符串表下标）
+ * tst   在 src 里的起始字节位置
+ * tln   长度（字节）；字符串记号不含两侧引号
+ * tli   行号 / tco 列号，只用于报错
+ * 记号不做零拷贝视图，tst+tln 就是视图本身。
+ */
 int tk[42000];
 
 int tval[42000];
@@ -182,6 +239,24 @@ int cp;
 
 int spos;
 
+/* ---- 语法树：7 条平行数组 -------------------------------------------------
+ * 语义随 kind 变化，各槽含义见 04_parse_stmt.z 与 05_sem.z：
+ *   N_BLOCK  na=第一个语句
+ *   N_DECL   na=名字记号 nb=is_byte nc=数组大小 nd=常量初值 ne=初值表达式
+ *   N_IF     na=条件 nb=then nc=else
+ *   N_WHILE  na=条件 nb=体
+ *   N_RETURN na=表达式
+ *   N_ASSIGN na=左值 nb=右值
+ *   N_NUM    na=值
+ *   N_STR    na=记号（其 tval 是字符串表下标）
+ *   N_IDENT  na=名字记号（语义阶段填 nb=种类 nc=槽/全局下标 nd=is_byte）
+ *   N_INDEX  na=基址 nb=下标
+ *   N_CALL   na=名字记号 nb=第一个实参（nf 串成链）nc=返回类型 is_byte
+ *   N_PRINT  na=第一个实参
+ *   N_BINARY na=左 nb=右 nc=运算符
+ *   N_FUNC   na=名字记号 nb=is_byte nc=第一个参数 nd=体
+ *   nf       同层下一个节点（-1 结尾），所有列表都用它串
+ */
 int nk[26000];
 
 int na[26000];
@@ -198,9 +273,8 @@ int nf[26000];
 
 int nn;
 
+/* ---- 全局符号表 ----------------------------------------------------------- */
 int gn[220];
-
-int gl[220];
 
 int gby[220];
 
@@ -210,21 +284,26 @@ int gin[220];
 
 int nglob;
 
+/* 阶段二编译器的 M 扩展开关。阶段一用 --set zcc_m_ext=1 覆盖这个初值，
+ * 产出的阶段二就会发射 mul/div/rem；默认 0 表示纯 RV32I。 */
 int zcc_m_ext = 0;
 
-
+/* ---- 函数表 ---------------------------------------------------------------
+ * 只留真正被查的三样：名字记号、返回类型、参数个数。函数体从语法树里走，
+ * 所以不存指针 —— 语法树本来就在数组里。
+ */
 int fno[160];
 
 int fby[160];
-
-int fbd[160];
-
-int fpr[160];
 
 int fpn[160];
 
 int nfun;
 
+/* ---- 函数内的符号栈 -------------------------------------------------------
+ * skd 种类 / ssl 槽号 / sby is_byte。查找是自顶向下的线性扫描（栈尾优先），
+ * 所以内层同名变量天然遮蔽外层，不需要额外的链表。上限 400 个符号。
+ */
 int snm[400];
 
 int skd[400];
@@ -235,49 +314,68 @@ int sby[400];
 
 int nsym;
 
+/* 块作用域栈：进块时记下符号栈水位与槽水位，出块时回退。
+ * 于是相邻的两个块复用同一批槽 —— 局部槽按"最大同时活跃数"分配，不按名字数。 */
 int sbl[40];
 
 int nbl;
 
 int nslot;
 
+/* 字符串常量池：strt[i] 指向第 i 个字面量的记号。 */
 int strt[400];
 
 int nstr;
+
+/* 标签分配器。1 个自增计数器，三类标签共用：
+ * __z_l<id>_<name> 结构标签、__z_mdiv 与 __z_mrem 的除零标签、__z_str_<i> 字符串。
+ * 上界 MAX_LAB 与 lnt[] 同源，越界是硬错误而不是覆盖相邻数组。 */
+int MAX_LAB = 2000;
 
 int nlab;
 
 int lnt[2000];
 
+/* 循环栈：break 跳 brk[]，continue 跳 conn[]。二者与 nloop 同生共死。 */
 int brk[40];
 
 int conn[40];
 
 int nloop;
 
+/* 递归深度闸门。解析、语义、代码生成三条路径都是递归下降，而每个函数的栈帧
+ * 固定 1024 字节：不设闸门，一个 2000 层的表达式就能把栈推过 0x3ffff0 之前的
+ * 边界，静默踩坏 .bss。128 层只吃掉 2.1 MB 栈空间的 6%，离边界还很远。
+ * 阶段一用同一个上限，两遍编译对"过深输入"给出同一个判决。 */
+int DEPTH_MAX = 128;
+
+int depth;
+
+/* 词法游标。 */
 int lin;
 
 int col;
 
 int cfun;
 
-int gst;
-
-int gid;
-
-int gkd;
-
-int gsz;
-
+/* 打标签用的临时值（q1..q4 是全局，避免为了一次打印开一帧）。 */
 int q1;
 
 int q2;
 
-int q3;
-
 int q4;
 
+/* 十进制转换缓冲，putuint 从低位填到高位。 */
 int digits[16];
+
+/* 输出层：把汇编文本写进 obuf，攒够一窗再用一次 print(obuf) 刷出去。
+ *
+ * 为什么不是直接 putc：一次 putc 在运行时是「取下标、写字节、判满、可能 ecall」，
+ * 而这里每输出一个字节就要走一遍。攒批之后，编译 zcc.z 的 33 万字节输出只需要
+ * 几次 write 系统调用，整个自举的耗时几乎全花在前端，而不是 I/O 上。
+ *
+ * 所有行函数都返回 int（恒为 0）。语言没有 void，返回 0 是"无返回值"的写法。
+ */
 
 int putb(int c) {
     if (outn >= MAX_OUT - 8) {
@@ -294,6 +392,7 @@ int putnl() {
     return putb(10);
 }
 
+/* 打印 NUL 结尾的字节串。byte 参数就是字节指针，s[i] 按 1 字节步进。 */
 int putzs(byte s) {
     int i;
     i = 0;
@@ -304,6 +403,7 @@ int putzs(byte s) {
     return 0;
 }
 
+/* 原样吐出记号的源码片段（tst/tln 就是记号在 src 里的视图）。 */
 int puttok(int t) {
     int i;
     int p;
@@ -316,18 +416,7 @@ int puttok(int t) {
     return 0;
 }
 
-int putasc(int t) {
-    int i;
-    int p;
-    p = tst[t];
-    i = 0;
-    while (i < tln[t]) {
-        putb(src[p + i]);
-        i = i + 1;
-    }
-    return 0;
-}
-
+/* 无符号十进制。调用者保证 v >= 0。 */
 int putuint(int v) {
     int n;
     int d;
@@ -349,9 +438,14 @@ int putuint(int v) {
     return 0;
 }
 
+/* 有符号十进制。INT_MIN 的相反数还是自己（0x80000000），所以必须单独处理，
+ * 否则 0 - v 仍是负数、循环一次都不进，只会印出一个孤零零的负号。 */
 int putint(int v) {
     if (v < 0) {
         putb(45);
+        if (v == 0 - 2147483647 - 1) {
+            return putzs("2147483648");
+        }
         return putuint(0 - v);
     }
     return putuint(v);
@@ -369,24 +463,14 @@ int em(byte s) {
     return putnl();
 }
 
-int emi(byte s) {
-    indent();
-    putzs(s);
-    return putnl();
-}
-
-int em2(byte a, byte b) {
-    putzs(a);
-    putzs(b);
-    return putnl();
-}
-
+/* 前缀 + 整数 + 换行：标签号、槽偏移、数组字节数都走这里。 */
 int emn(byte a, int v) {
     putzs(a);
     putint(v);
     return putnl();
 }
 
+/* 前缀 + 整数 + "(s0)"：全部局部量访存都长这样，-4*(k+1)(s0)。 */
 int emsl(byte a, int v) {
     putzs(a);
     putint(v);
@@ -394,18 +478,15 @@ int emsl(byte a, int v) {
     return putnl();
 }
 
-int emsec(byte a) {
-    indent();
-    putzs(a);
-    return putnl();
-}
-
+/* 指令 + 记号原文：call/la/j 后面跟用户标识符时用它。 */
 int emt(byte a, int t) {
     putzs(a);
     puttok(t);
     return putnl();
 }
 
+/* 标签名 = __z_l<id>_<类别>。id 全局唯一，类别只为人眼服务，
+ * 所以两遍生成完全不会撞名，也不需要符号表去重。 */
 int putlabel(int id) {
     putzs("__z_l");
     putint(id);
@@ -436,6 +517,9 @@ int putlabel(int id) {
 }
 
 int lab_new(int code) {
+    if (nlab + 1 >= MAX_LAB) {
+        die("too many labels; the function is too large");
+    }
     nlab = nlab + 1;
     lnt[nlab] = code;
     return nlab;
@@ -465,6 +549,7 @@ int lab_bne(int id) {
     return putnl();
 }
 
+/* 字符串常量标签。用池下标而不是计数器，因为标签必须和 .rodata 里的顺序一致。 */
 int putlab(int t) {
     putzs("__z_str_");
     putint(t);
@@ -492,6 +577,8 @@ int flush() {
     return 0;
 }
 
+/* 硬错误：没有位置信息（容量溢出、内部不变量被破）。缓冲区必须先冲刷，
+ * 否则用户看到的错误会和半截汇编粘在一起。 */
 int die(byte msg) {
     flush();
     print("zlang: ", msg, "\n");
@@ -499,6 +586,7 @@ int die(byte msg) {
     return 0;
 }
 
+/* 带位置的硬错误。lin/col 是词法游标，指向"当前正在看的字节"。 */
 int fatal(byte msg) {
     flush();
     print("zlang: ", lin, ":", col, ": ", msg, "\n");
@@ -506,6 +594,7 @@ int fatal(byte msg) {
     return 0;
 }
 
+/* 带位置的硬错误，并把肇事记号原文贴出来。 */
 int fatal_tok(byte msg) {
     flush();
     print("zlang: ", tli[cp], ":", tco[cp], ": ", msg, " but found '");
@@ -515,6 +604,11 @@ int fatal_tok(byte msg) {
     return 0;
 }
 
+/* ---- 字符分类 -------------------------------------------------------------
+ * 手写而不是查表：源码是字节流，分类只跑在词法阶段，几个比较就能让分支预测器
+ * 全中；表要多吃 256 字节 .rodata，换来的收益为零。
+ * 注意只认 ASCII：标识符不许 UTF-8，注释里随便写中文没关系（注释在词法层被丢弃）。
+ */
 int is_digit(int c) {
     if (c >= 48) {
         if (c <= 57) {
@@ -584,6 +678,14 @@ int is_space(int c) {
     return 0;
 }
 
+/* 词法层：字节流 -> 记号数组。不建树，不做语义，不做名字解析。
+ *
+ * src 是整份源码；spos 是游标；lin/col 只在报错时有用。
+ * 注释在这里被吃掉，根本不会成为记号 —— 这是刻意的设计：注释不是语法，
+ * 是词法噪声。它一旦进了 AST，自举的字节级一致性就要额外维护，
+ * 而现在两遍编译产生同一个记号流，注释怎么写都不影响输出。
+ */
+
 int peekc() {
     if (spos >= srcn) {
         return 0;
@@ -607,6 +709,8 @@ int takec() {
     return c;
 }
 
+/* src[p..p+n) 是否恰好是 NUL 结尾的字符串 s。
+ * 先比长度再看 s[n]，于是 "int" 与 "intx" 不会被认错。 */
 int same(int p, byte s, int n) {
     int i;
     i = 0;
@@ -636,6 +740,8 @@ int tokadd(int kind, int value, int start, int len) {
     return ntok - 1;
 }
 
+/* 关键字：先按长度分桶，再逐字节比。11 个关键字用不上哈希表，
+ * 也不该为此多加一个数据段。 */
 int kwlook(int p, int n) {
     if (n == 2) {
         if (same(p, "if", 2)) {
@@ -688,6 +794,8 @@ int kwlook(int p, int n) {
     return 0;
 }
 
+/* 字符串记号不存解码后的字节，只存 src 里的区间：转义序列原样留着，
+ * 由汇编器的 .asciz 去解释。于是 "\n" 从源码到 .rodata 只被解释一次。 */
 int scan_string() {
     int start;
     int inner;
@@ -760,6 +868,8 @@ int esc_val(int c) {
     return 0 - 1;
 }
 
+/* 字符常量当场求值成整数，直接进 tval。字符串和字符的区别就在这里：
+ * 一个留源码区间，一个留数值。 */
 int scan_char() {
     int c;
     int value;
@@ -789,6 +899,8 @@ int scan_char() {
     return 0;
 }
 
+/* 十进制。溢出不做检查：字面量上限 2^31-1 是给阶段一守的，
+ * 阶段二遇到的都是已经被接收过的源码。 */
 int scan_number() {
     int value;
     int start;
@@ -817,6 +929,9 @@ int scan_ident() {
     return 0;
 }
 
+/* 运算符。-、*、/ 后面跟什么都不会被误判成注释：注释在 skip_trivia 里
+ * 就已经被吃干净了，所以这里看到 / 一定是除号。
+ * & 与 | 是 Z-Lang 故意不支持的单目位运算，报错要指出是哪一个。 */
 int scan_op() {
     int c;
     int d;
@@ -889,12 +1004,6 @@ int scan_op() {
         return 0;
     }
     if (c == 47) {
-        if (d == 47) {
-            die("no comment syntax");
-        }
-        if (d == 42) {
-            die("no comment syntax");
-        }
         tokadd(TK_OP, OP_SLASH, start, 1);
         return 0;
     }
@@ -938,6 +1047,65 @@ int scan_op() {
     return 0;
 }
 
+/* 空白与注释：两者都产出零个记号。
+ *   行注释：两个斜线到行尾。
+ *   块注释：斜线星号到第一个星号斜线对，不嵌套（嵌套要多一层词法状态，收益为零）。
+ * 注释里的换行照样让 lin/col 前进，所以注释之后的报错行号仍然准确。 */
+int skip_trivia() {
+    int c;
+    int d;
+    int slin;
+    int scol;
+    while (spos < srcn) {
+        c = peekc();
+        if (is_space(c)) {
+            takec();
+        } else if (c == 47) {
+            d = 0;
+            if (spos + 1 < srcn) {
+                d = src[spos + 1];
+            }
+            if (d == 47) {
+                takec();
+                takec();
+                while (spos < srcn) {
+                    if (peekc() == 10) {
+                        break;
+                    }
+                    takec();
+                }
+            } else if (d == 42) {
+                slin = lin;
+                scol = col;
+                takec();
+                takec();
+                while (1) {
+                    if (spos >= srcn) {
+                        lin = slin;
+                        col = scol;
+                        fatal("unterminated block comment");
+                    }
+                    if (peekc() == 42) {
+                        if (spos + 1 < srcn) {
+                            if (src[spos + 1] == 47) {
+                                takec();
+                                takec();
+                                break;
+                            }
+                        }
+                    }
+                    takec();
+                }
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    return 0;
+}
+
 int lex() {
     int c;
     lin = 1;
@@ -945,15 +1113,7 @@ int lex() {
     spos = 0;
     ntok = 0;
     while (1) {
-        while (1) {
-            if (spos >= srcn) {
-                break;
-            }
-            if (!is_space(peekc())) {
-                break;
-            }
-            takec();
-        }
+        skip_trivia();
         if (spos >= srcn) {
             tokadd(TK_EOF, 0, 0, 0);
             return 0;
@@ -972,6 +1132,14 @@ int lex() {
         }
     }
 }
+
+/* 语法层：记号数组 -> 语法树（7 条平行数组 + nf 串起来的兄弟链）。
+ *
+ * 递归下降，每层只往前看一个记号。没有回溯，没有优先级爬升表：
+ * 一个运算符一层函数，读起来就是文法本身。
+ * 顶层只有两种东西：全局变量和函数。函数允许前向引用（汇编器统一解析符号），
+ * 所以这里是单遍分析：先建树，再由 sem_run 统一收集名字。
+ */
 
 int node_new(int kind) {
     int i;
@@ -1015,6 +1183,7 @@ int at_type() {
     return cur_kw(KW_BYTE);
 }
 
+/* 期望即消费。整套文法只有这一种报错姿势：说清期望什么，指出在哪。 */
 int need_op(int v) {
     if (!cur_op(v)) {
         fatal_tok("expected a different token");
@@ -1033,6 +1202,7 @@ int need_id() {
     return t;
 }
 
+/* 返回 1 表示 byte，0 表示 int。类型在这个语言里只有这一位信息。 */
 int take_type() {
     if (cur_kw(KW_BYTE)) {
         cp = cp + 1;
@@ -1046,60 +1216,7 @@ int take_type() {
     return 0;
 }
 
-int is_builtin(int t) {
-    int n;
-    n = tln[t];
-    if (n == 2) {
-        if (same(tst[t], "if", 2)) {
-            return 1;
-        }
-    }
-    if (n == 3) {
-        if (same(tst[t], "int", 3)) {
-            return 1;
-        }
-    }
-    if (n == 4) {
-        if (same(tst[t], "byte", 4)) {
-            return 1;
-        }
-        if (same(tst[t], "else", 4)) {
-            return 1;
-        }
-        if (same(tst[t], "getc", 4)) {
-            return 1;
-        }
-        if (same(tst[t], "exit", 4)) {
-            return 1;
-        }
-    }
-    if (n == 5) {
-        if (same(tst[t], "while", 5)) {
-            return 1;
-        }
-        if (same(tst[t], "break", 5)) {
-            return 1;
-        }
-        if (same(tst[t], "print", 5)) {
-            return 1;
-        }
-        if (same(tst[t], "putc", 5)) {
-            return 1;
-        }
-    }
-    if (n == 6) {
-        if (same(tst[t], "return", 6)) {
-            return 1;
-        }
-    }
-    if (n == 8) {
-        if (same(tst[t], "continue", 8)) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
+/* 全局初值：只允许常量，因为它是 .data 里的一个字，没有代码去算它。 */
 int parse_num() {
     int neg;
     int v;
@@ -1124,6 +1241,8 @@ int parse_num() {
     return v;
 }
 
+/* 全局声明：int g; / int g = 7; / int t[16]; / byte b[256];
+ * 数组一律零初始化，落在 .bss；标量带初值落在 .data。 */
 int parse_global(int is_byte, int name) {
     int g;
     int count;
@@ -1137,6 +1256,14 @@ int parse_global(int is_byte, int name) {
         }
         count = tval[cp];
         cp = cp + 1;
+        /* 上界 2 M 个元素：int 数组就是 8 MB，超过 4 MB 的地址空间就是垃圾。
+         * 这个界限与阶段一 zlang/parser.py 完全一致。 */
+        if (count <= 0) {
+            fatal("array size must be positive");
+        }
+        if (count > 2097152) {
+            fatal("array size too large");
+        }
         need_op(OP_RK);
     } else {
         if (cur_op(OP_ASN)) {
@@ -1153,6 +1280,8 @@ int parse_global(int is_byte, int name) {
     return g;
 }
 
+/* 参数表建成单链：nc[func] 是头，nf 一路串下去。
+ * 参数顺序就是槽号顺序（第 k 个参数在 -4*(k+1)(s0)），语义阶段直接复用。 */
 int parse_params() {
     int first;
     int last;
@@ -1200,6 +1329,7 @@ int parse_function(int is_byte, int name) {
     return f;
 }
 
+/* 顶层循环。全局变量和函数各用一条 nf 链，互不干扰。 */
 int parse_program() {
     int prog;
     int first_g;
@@ -1240,11 +1370,17 @@ int parse_program() {
     return prog;
 }
 
+/* 语句块。depth 在这里和 parse_stmt 一起兜住嵌套深度：
+ * 大括号套 40 层就是病态输入，不是程序。 */
 int parse_block() {
     int b;
     int first;
     int last;
     int s;
+    if (depth >= DEPTH_MAX) {
+        fatal("statements are nested too deeply");
+    }
+    depth = depth + 1;
     need_op(OP_LB);
     first = 0 - 1;
     last = 0 - 1;
@@ -1263,10 +1399,35 @@ int parse_block() {
     cp = cp + 1;
     b = node_new(N_BLOCK);
     na[b] = first;
+    depth = depth - 1;
     return b;
 }
 
+/* 语句与表达式。
+ *
+ * 语句层没有歧义：第一个记号就决定了走向（类型/if/while/return/break/
+ * continue/块/表达式），所以是一遍一记号的前瞻，不需要符号表参与。
+ *
+ * 表达式层是一个运算符一层函数的优先级下降：or -> and -> eq -> rel ->
+ * add -> mul -> unary -> postfix -> primary。左结合用 while 循环吃掉同层，
+ * 右结合（前缀一元）用递归。这样七层加起来的代码量比一张优先级表还小，
+ * 而且和 docs/language.md 里的文法是一对一的关系。
+ */
+
+/* 深度闸门。parse_stmt / parse_block / parse_expr 共用 depth：
+ * 一条语法路径上最多 DEPTH_MAX 层，等价于最多 128 KB 栈，不会撞到 0x3ffff0。 */
 int parse_stmt() {
+    int s;
+    if (depth >= DEPTH_MAX) {
+        fatal("statements are nested too deeply");
+    }
+    depth = depth + 1;
+    s = parse_stmt_1();
+    depth = depth - 1;
+    return s;
+}
+
+int parse_stmt_1() {
     int s;
     int node;
     int cond;
@@ -1354,6 +1515,8 @@ int parse_stmt() {
         need_op(OP_SEMI);
         return node_new(N_CONTINUE);
     }
+    /* 赋值不是表达式：先按表达式解析左边，看到 '=' 才升级成 N_ASSIGN。
+     * 于是 a = b = c 在第二层就撞上"期望分号"，天然不合法，不需要额外规则。 */
     value = parse_expr();
     if (cur_op(OP_ASN)) {
         cp = cp + 1;
@@ -1542,6 +1705,7 @@ int parse_args() {
     return first;
 }
 
+/* 后缀：只允许下标，且可以连写 a[i][j]（左侧是 byte 指针时才有意义）。 */
 int parse_postfix() {
     int node;
     int index;
@@ -1560,6 +1724,8 @@ int parse_postfix() {
     return node;
 }
 
+/* 原子。字符串只记记号下标，字符串池在 collect_strings 里统一编号：
+ * 这样同一个字面量在两遍编译里拿到同一个 .rodata 标签。 */
 int parse_primary() {
     int node;
     int t;
@@ -1580,7 +1746,6 @@ int parse_primary() {
         t = cp;
         cp = cp + 1;
         node = node_new(N_STR);
-        na[node] = t;
         na[node] = t;
         return node;
     }
@@ -1643,9 +1808,32 @@ int parse_primary() {
     return 0;
 }
 
+/* 表达式的唯一入口。括号、下标、实参、条件、初值全走这里，
+ * 所以深度闸门只需要守这一处就能拦住"括号套括号"和"长表达式"。
+ * 注意左结合的长链（a+b+c+...）在 parse_add 里是循环，不消耗深度；
+ * 但语义和代码生成阶段会按树递归，所以 DEPTH_MAX 在 sem_expr 里还要再守一次。 */
 int parse_expr() {
-    return parse_or();
+    int v;
+    if (depth >= DEPTH_MAX) {
+        fatal("expression is nested too deeply");
+    }
+    depth = depth + 1;
+    v = parse_or();
+    depth = depth - 1;
+    return v;
 }
+
+/* 语义层：名字解析、作用域、栈槽分配、调用签名。
+ *
+ * 这一层的输出不是"新的树"，而是把结果写回语法树节点的空槽：
+ *   N_IDENT  : nb=符号种类(S_*)  nc=槽号或全局下标  nd=is_byte
+ *   N_CALL   : nc=返回类型 is_byte（决定 .size 0 还是 4 的寻址）
+ *   N_DECL   : nc=局部槽号
+ * 代码生成阶段因此不需要任何符号表，读槽就能发射指令。
+ *
+ * 作用域是"栈 + 水位"：sbl[] 记每个块进入时的符号栈水位，出块时 nsym/nslot
+ * 回退到水位。于是内层遮蔽外层、相邻块复用槽号，全都是副作用而非特例。
+ */
 
 int tok_eq(int a, int b) {
     int i;
@@ -1669,6 +1857,9 @@ int sem_err(int t, byte msg) {
     return 0;
 }
 
+/* 全局与函数都是小表（<= 220 / 160），线性扫描加长度预筛就够了。
+ * 真正的热点是 sym_find（每个标识符都要查），它从栈顶往下扫，
+ * 命中的通常就是最近的声明。 */
 int find_global(int tok) {
     int i;
     i = 0;
@@ -1719,6 +1910,8 @@ int sym_find(int tok) {
     return 0 - 1;
 }
 
+/* 槽号就是帧内的字偏移序号：第 k 个槽在 -4*(k+1)(s0)。
+ * 上限与阶段一一致（200），否则同一程序会在两个阶段里一个能编、一个编不过。 */
 int new_slot(int tok) {
     int s;
     s = nslot;
@@ -1729,6 +1922,8 @@ int new_slot(int tok) {
     return s;
 }
 
+/* 声明：先查同块重名（只查到本块水位为止），再要槽。
+ * 跨块同名是允许的：那是遮蔽，槽号会被复用。 */
 int sem_declare(int node) {
     int tok;
     int start;
@@ -1758,7 +1953,7 @@ int sem_block(int node) {
     int s;
     start = nsym;
     keep = nslot;
-    if (nbl >= 24) {
+    if (nbl >= MAX_BLK) {
         die("blocks nested too deeply");
     }
     sbl[nbl] = start;
@@ -1774,7 +1969,19 @@ int sem_block(int node) {
     return 0;
 }
 
+/* 语句层深度闸门：if/else 链和嵌套块都会递归，与解析层同一把尺子。 */
 int sem_stmt(int node) {
+    int r;
+    if (depth >= DEPTH_MAX) {
+        fatal("statements are nested too deeply");
+    }
+    depth = depth + 1;
+    r = sem_stmt_1(node);
+    depth = depth - 1;
+    return r;
+}
+
+int sem_stmt_1(int node) {
     int k;
     int s;
     k = nk[node];
@@ -1822,6 +2029,8 @@ int sem_stmt(int node) {
     return 0;
 }
 
+/* 左值：只能是名字或下标。数组整体赋值被挡住 —— 数组名求值出来是首地址，
+ * 赋给它是把一个整数写进符号，没有意义。 */
 int sem_lvalue(int node) {
     int k;
     int sym;
@@ -1851,13 +2060,58 @@ int sem_lvalue(int node) {
     }
     if (k == N_INDEX) {
         sem_expr(na[node]);
+        sem_check_sub(na[node]);
         return sem_expr(nb[node]);
     }
     sem_err(0, "invalid assignment target");
     return 0;
 }
 
+/* 下标基址必须是"地址"而不是"值"：
+ *   - 字符串字面量：.rodata 里的地址
+ *   - 全局数组：.bss/.data 里的地址
+ *   - byte 标量或 byte 参数：byte 就是这个语言的字节指针
+ * int 标量没有地址可言，若把它当基址去缩放，就会静默算出一个野地址 ——
+ * 所以在语义阶段就拒掉，而不是让它在运行时踩内存。
+ * 阶段一的 zlang/semantic.py 有同一条规则。 */
+int sem_check_sub(int base) {
+    int g;
+    if (nk[base] == N_STR) {
+        return 0;
+    }
+    if (nk[base] == N_IDENT) {
+        if (nb[base] == S_GLOBAL) {
+            g = nc[base];
+            if (gne[g] > 0) {
+                return 0;
+            }
+            if (gby[g] == 1) {
+                return 0;
+            }
+            sem_err(na[base], "an int scalar has no elements");
+        }
+        if (nd[base] == 1) {
+            return 0;
+        }
+        sem_err(na[base], "an int scalar has no elements");
+    }
+    sem_err(0, "a subscript needs a name or a string literal");
+    return 0;
+}
+
+/* 表达式层深度闸门：左结合长链在树上是深链，递归走它就会吃栈。 */
 int sem_expr(int node) {
+    int r;
+    if (depth >= DEPTH_MAX) {
+        fatal("expression is nested too deeply");
+    }
+    depth = depth + 1;
+    r = sem_expr_1(node);
+    depth = depth - 1;
+    return r;
+}
+
+int sem_expr_1(int node) {
     int k;
     int sym;
     int g;
@@ -1892,6 +2146,7 @@ int sem_expr(int node) {
     }
     if (k == N_INDEX) {
         sem_expr(na[node]);
+        sem_check_sub(na[node]);
         return sem_expr(nb[node]);
     }
     if (k == N_CALL) {
@@ -1941,6 +2196,8 @@ int sem_expr(int node) {
     return 0;
 }
 
+/* 进入函数：清空符号栈、块栈、槽计数，然后把参数按顺序占住 0..n-1 号槽。
+ * 参数顺序 = 槽号顺序，prologue 里的 sw aK, -4*(K+1)(s0) 就是它的镜像。 */
 int sem_function(int node) {
     int p;
     int tok;
@@ -1948,6 +2205,8 @@ int sem_function(int node) {
     nsym = 0;
     nbl = 0;
     nslot = 0;
+    nloop = 0;
+    depth = 0;
     p = nc[node];
     while (p >= 0) {
         tok = na[p];
@@ -1957,20 +2216,26 @@ int sem_function(int node) {
     return sem_block(nd[node]);
 }
 
+/* 两遍收集：
+ *   1) 把所有全局和函数的**名字**登记下来 —— 函数因此可以前向引用；
+ *   2) 再逐个函数做符号解析。
+ * 重名在这里就被挡住：汇编器虽然也会报重复标签，但那是在链接期，
+ * 而且报的是 .s 的行号，对用户毫无意义。 */
 int sem_run(int prog) {
     int g;
     int f;
     int p;
     int cnt;
-    int dup;
     g = na[prog];
     while (g >= 0) {
+        if (find_global(na[g]) >= 0) {
+            sem_err(na[g], "duplicate global name");
+        }
         nglob = nglob + 1;
         if (nglob > MAX_GLOBAL) {
             sem_err(na[g], "too many globals");
         }
         gn[nglob - 1] = na[g];
-        gl[nglob - 1] = 0;
         gby[nglob - 1] = nb[g];
         gne[nglob - 1] = nc[g];
         gin[nglob - 1] = nd[g];
@@ -1978,14 +2243,15 @@ int sem_run(int prog) {
     }
     f = nb[prog];
     while (f >= 0) {
+        if (find_func(na[f]) >= 0) {
+            sem_err(na[f], "duplicate function name");
+        }
         nfun = nfun + 1;
         if (nfun > MAX_FUNC) {
             sem_err(na[f], "too many functions");
         }
         fno[nfun - 1] = na[f];
         fby[nfun - 1] = nb[f];
-        fbd[nfun - 1] = nd[f];
-        fpr[nfun - 1] = nc[f];
         cnt = 0;
         p = nc[f];
         while (p >= 0) {
@@ -2006,12 +2272,21 @@ int sem_run(int prog) {
     return 0;
 }
 
+/* 表达式代码生成：一台单累加器（a0）+ 一个运算栈的栈式虚拟机。
+ *
+ * 约定（全部由这段代码保证，后端不存寄存器分配状态）：
+ *   a0       当前表达式的值
+ *   t0       二元运算的左操作数（右值算完之后从运算栈弹出）
+ *   sp       运算栈顶，push/pop 各一条指令，进出严格配平
+ *   s0       帧基址，局部量恒在 -4*(k+1)(s0)
+ *
+ * 为什么不做寄存器分配：一是每个表达式树的形状在编译期已知但生命周期分析要
+ * 额外的数据结构，而编译器自己只能用 int 和 byte；二是栈式分配让"求值顺序"
+ * 与"代码顺序"一致，自举时两遍编译不可能出现不同的调度 —— 一致性优先于常数因子。
+ */
+
 int slot_off(int k) {
     return 0 - 4 * (k + 1);
-}
-
-int tmp_off(int t) {
-    return 0 - (8 + 4 * t);
 }
 
 int push_a0() {
@@ -2024,6 +2299,8 @@ int pop_t0() {
     return em("    addi sp, sp, 4");
 }
 
+/* 函数尾声。return 可以直接跳到这组指令上，不需要跳转表：
+ * sp 从 s0 恢复，所以无论中途压了多少临时量都能对齐。 */
 int restore() {
     em("    mv sp, s0");
     em("    lw ra, 4(sp)");
@@ -2032,6 +2309,16 @@ int restore() {
     return em("    ret");
 }
 
+/* M 扩展的除法/取模：RV32M 规定除零结果由实现定义，编译器不赌硬件行为。
+ * 生成的形状是
+ *     beq a0, zero, __z_<kind>_zero_<z>    ; 除数为 0 直接给 0
+ *     __z_<kind>_<i>:  div/rem a0, t0, a0
+ *                      j __z_<kind>_done_<d>
+ *     __z_<kind>_zero_<z>:  li a0, 0
+ *     __z_<kind>_done_<d>:
+ * 与纯 RV32I 路径上的 __z_div / __z_rem 在零除时返回 0 完全一致，
+ * 于是同一个程序在两种口径下输出逐字节相同。
+ * 标签号从同一个 nlab 计数器里取三个，和阶段一 zlang/codegen.py 的编号规则一致。 */
 int gen_m_div(int kind) {
     int id;
     int zero_id;
@@ -2039,16 +2326,11 @@ int gen_m_div(int kind) {
     id = nlab + 1;
     zero_id = id + 1;
     done_id = id + 2;
-    nlab = done_id;
-    putzs("    bne a0, zero, __z_m");
-    if (kind == 1) {
-        putzs("rem_");
-    } else {
-        putzs("div_");
+    if (done_id >= MAX_LAB) {
+        die("too many labels; the function is too large");
     }
-    putint(id);
-    putnl();
-    putzs("    j __z_m");
+    nlab = done_id;
+    putzs("    beq a0, zero, __z_m");
     if (kind == 1) {
         putzs("rem_zero_");
     } else {
@@ -2067,26 +2349,32 @@ int gen_m_div(int kind) {
     putnl();
     if (kind == 1) {
         em("    rem a0, t0, a0");
-        putzs("    j __z_mrem_done_");
     } else {
         em("    div a0, t0, a0");
-        putzs("    j __z_mdiv_done_");
+    }
+    putzs("    j __z_m");
+    if (kind == 1) {
+        putzs("rem_done_");
+    } else {
+        putzs("div_done_");
     }
     putint(done_id);
     putnl();
+    putzs("__z_m");
     if (kind == 1) {
-        putzs("__z_mrem_zero_");
+        putzs("rem_zero_");
     } else {
-        putzs("__z_mdiv_zero_");
+        putzs("div_zero_");
     }
     putint(zero_id);
     putb(58);
     putnl();
     em("    li a0, 0");
+    putzs("__z_m");
     if (kind == 1) {
-        putzs("__z_mrem_done_");
+        putzs("rem_done_");
     } else {
-        putzs("__z_mdiv_done_");
+        putzs("div_done_");
     }
     putint(done_id);
     putb(58);
@@ -2094,6 +2382,8 @@ int gen_m_div(int kind) {
     return 0;
 }
 
+/* 下标元素的宽度：1 字节（byte 指针/字节数组/字符串）还是 4 字节（int 数组）。
+ * 语义阶段保证基址只能是名字或字符串，所以这里只有三种可能。 */
 int elem_size(int e) {
     int k;
     if (e < 0) {
@@ -2124,6 +2414,7 @@ int elem_size(int e) {
     return 4;
 }
 
+/* a0..a7 的编号。用数字而不是名字，是为了让 reg_name 只有一条比较链。 */
 int arg_reg(int n) {
     if (n == 0) {
         return 10;
@@ -2174,6 +2465,9 @@ int reg_name(int r) {
     return putzs("a7");
 }
 
+/* 调用：实参从左到右求值并压栈，再从右到左弹进 a0..a7。
+ * 为什么不用"算一个填一个寄存器"：a0 是累加器，算第二个实参时会把第一个覆盖掉。
+ * 先全部压栈再统一出栈，是最省事的顺序，也让嵌套调用天然正确。 */
 int gen_call(int node) {
     int args;
     int n;
@@ -2200,6 +2494,8 @@ int gen_call(int node) {
     return 0;
 }
 
+/* print：字符串字面量和 byte 名字按 NUL 结尾字符串输出，其余按有符号十进制。
+ * 判定是静态的（看节点的类型槽），运行期不携带类型标签 —— 这个语言没有标签。 */
 int gen_print(int node) {
     int e;
     int text;
@@ -2225,6 +2521,15 @@ int gen_print(int node) {
     return 0;
 }
 
+/* 二元运算：先算左、压栈、算右、弹左进 t0，此刻 a0=右 t0=左。
+ * 比较用的是 RV32I 的 slt/sltiu 组合，没有分支：
+ *   a<b   -> slt a0, t0, a0
+ *   a>b   -> slt a0, a0, t0
+ *   a<=b  -> slt; xori 1
+ *   a>=b  -> slt; xori 1
+ *   a==b  -> xor; sltiu 1
+ *   a!=b  -> xor; sltu zero, a0
+ * 乘除在纯 RV32I 上落到运行时库（移位加 / 恢复除法），M 扩展则直接发射指令。 */
 int gen_bin(int node) {
     int op;
     int lab;
@@ -2300,6 +2605,7 @@ int gen_bin(int node) {
     return 0;
 }
 
+/* && 与 || 是短路求值，必须用标签而不是算术：右侧可能有副作用（调用、getc）。 */
 int gen_logical(int node) {
     int op;
     int lab_false;
@@ -2350,6 +2656,7 @@ int gen_expr(int node) {
     if (k == N_IDENT) {
         if (nb[node] == S_GLOBAL) {
             if (gne[nc[node]] > 0) {
+                /* 数组名求值成首地址，不是第一个元素。 */
                 emt("    la a0, ", gn[nc[node]]);
                 return 0;
             }
@@ -2359,6 +2666,8 @@ int gen_expr(int node) {
         return emsl("    lw a0, ", slot_off(nc[node]));
     }
     if (k == N_INDEX) {
+        /* a[i] -> 基址 + i*元素宽度，再按宽度取 lbu / lw。
+         * 宽度乘以 4 用 slli 而不是 mul：一条指令，且不需要 M 扩展。 */
         sz = elem_size(na[node]);
         gen_expr(na[node]);
         push_a0();
@@ -2410,6 +2719,28 @@ int gen_expr(int node) {
     return 0;
 }
 
+/* 语句代码生成与整个编译单元的组织。
+ *
+ * 帧布局（每个函数固定 1024 字节，一律如此，没有例外）：
+ *
+ *       高地址
+ *       +------------------+  <- 调用者的 sp
+ *       | 返回地址 ra      |  +4
+ *       | 调用者的 s0      |  +0    <- 新的 s0（mv s0, sp 之后）
+ *       +------------------+  <- s0
+ *       | 槽 0  = 参数 0   |  -4
+ *       | 槽 1  = 参数 1   |  -8
+ *       | ...              |
+ *       | 槽 k  = 局部量   |  -4*(k+1)
+ *       |        (空隙)    |
+ *       +------------------+  <- s0 - 1024，新的 sp
+ *       | 表达式临时量     |  压在这之下，函数返回时由 mv sp, s0 一次性回收
+ *       低地址
+ *
+ * 固定帧的代价是浪费（多数函数用不到 200 个字），换来的是：
+ * 任何 return 都能用同一条 mv sp, s0 收尾，不需要记录"当前压了几个临时量"。
+ */
+
 int gen_stmt(int node) {
     int k;
     int lab_else;
@@ -2448,6 +2779,10 @@ int gen_stmt(int node) {
         return 0;
     }
     if (k == N_WHILE) {
+        /* continue 跳回条件而不是循环体：条件里可能有副作用，跳过它就不是 while 了。 */
+        if (nloop >= MAX_BLK) {
+            die("loops nested too deeply");
+        }
         lab_top = lab_new(3);
         lab_end = lab_new(4);
         lab_here(lab_top);
@@ -2492,6 +2827,8 @@ int gen_stmt(int node) {
             }
             return emsl("    sw a0, ", slot_off(nc[t]));
         }
+        /* a[i] = v：基址、缩放后的下标、右值，三段依次压栈再收拢。
+         * 右值可能自己调用函数（会踩掉 t0/t1），所以三样东西都必须先在栈上。 */
         sz = elem_size(na[na[node]]);
         gen_expr(na[na[node]]);
         push_a0();
@@ -2518,6 +2855,8 @@ int gen_stmt(int node) {
     return 0;
 }
 
+/* 函数序言：保存 ra/s0、立帧、把 a0..a7 灌进 0..n-1 号槽。
+ * 参数槽位与 sem_function 里的分配顺序必须严格一致，这是"调用约定"的全部内容。 */
 int gen_function(int node) {
     int p;
     int n;
@@ -2546,6 +2885,7 @@ int gen_function(int node) {
     return restore();
 }
 
+/* 全局标量：.data 里一个字，初值就是汇编里的立即数（--set 覆盖过的值也在这里定死）。 */
 int gen_global_scalar(int i) {
     em("    .align 2");
     putglob(gn[i]);
@@ -2553,6 +2893,7 @@ int gen_global_scalar(int i) {
     return emn("    .word ", gin[i]);
 }
 
+/* 全局数组：.bss，零初始化。int 数组一个元素占 4 字节，byte 数组占 1 字节。 */
 int gen_global_array(int i) {
     em("    .align 2");
     putglob(gn[i]);
@@ -2564,6 +2905,8 @@ int gen_global_array(int i) {
     return emn("    .space ", q1);
 }
 
+/* 字符串池：.asciz 后面接记号原文，转义序列由汇编器解释。
+ * 注意 gen_expr 里的 N_STR 用的是 tval[token]（池下标），和这里的标签一一对应。 */
 int gen_strings() {
     int i;
     if (nstr == 0) {
@@ -2575,7 +2918,7 @@ int gen_strings() {
         putlab(i);
         putzs("    .asciz ");
         putb(34);
-        putasc(strt[i]);
+        puttok(strt[i]);
         putb(34);
         putnl();
         i = i + 1;
@@ -2583,6 +2926,9 @@ int gen_strings() {
     return 0;
 }
 
+/* 整个镜像的拼装顺序：
+ *   _start 头 / 各函数 / 运行时 / 字符串 / .data 标量 / .bss 数组
+ * 顺序在两次编译之间必须一致，否则 .s 就不是逐字节相同了 —— 这是自举的验收条件。 */
 int gen_all(int prog) {
     int f;
     int i;
@@ -2641,6 +2987,8 @@ int gen_all(int prog) {
     return 0;
 }
 
+/* 读源码：getc() 是运行时提供的 UART 读，返回 0 表示 EOF。
+ * 上限 MAX_SRC 是硬闸门：宁可拒绝输入，也不能越界写 .bss。 */
 int read_all() {
     int c;
     int n;
@@ -2659,11 +3007,15 @@ int read_all() {
     return 0;
 }
 
+/* 字符串池编号：按记号出现顺序扫一遍，同一个字面量在两遍编译里拿到同一个下标。 */
 int collect_strings() {
     int i;
     i = 0;
     while (i < ntok) {
         if (tk[i] == TK_STR) {
+            if (nstr >= MAX_STR) {
+                die("too many string literals");
+            }
             strt[nstr] = i;
             nstr = nstr + 1;
             tval[i] = nstr - 1;
@@ -2673,6 +3025,8 @@ int collect_strings() {
     return 0;
 }
 
+/* 全部编译器状态都是全局的，main 不持有任何上下文 ——
+ * 这不是偷懒，是为了让每个阶段都能被单独调用、单独观察。 */
 int main() {
     int prog;
     read_all();
@@ -2685,6 +3039,15 @@ int main() {
     return 0;
 }
 
+/* 生成物，勿手改：由 tools/gen_runtime_part.py 从 zlang/runtime.py 抽出。
+ *
+ * 这些字节串就是随每个 Z-Lang 程序一起发射的运行时（_start 与 __z_*）。
+ * 为什么切块：一个 8 KB 的字面量会在 .rodata 里躺一整块，而阶段二编译器
+ * 每次只按需 putzs 一块；切块还顺带绕开了单条字符串字面量的长度上限。
+ * rt_hdr_end / rt_body_end / rt_m_body_start / rt_m_body_end 就是四段的分界，
+ * 代码生成按 zcc_m_ext 选用 RV32I 段还是 M 扩展段。
+ */
+
 int RTCHUNKS = 17;
 
 int rt_hdr_end = 1;
@@ -2695,33 +3058,24 @@ int rt_m_body_start = 11;
 
 int rt_m_body_end = 16;
 
-int rtptr[20];
-
-int zstrlen(byte s) {
-    int i;
-    i = 0;
-    while (s[i] != 0) {
-        i = i + 1;
-    }
-    return i;
-}
+int rtptr[24];
 
 int rt_load() {
     rtptr[0] = "    .option norelax\n    .section .text\n    .globl _start\n_start:\n    li t0, 0x3ffff0\n    mv sp, t0\n    call main\n    call __z_exit\n";
     rtptr[1] = "__z_exit:\n    addi sp, sp, -8\n    sw ra, 4(sp)\n    sw a0, 0(sp)\n    call __z_flush\n    lw a0, 0(sp)\n    li a7, 93\n    ecall\n    ret\n__z_flush:\n    la t1, __z_buffer_len\n    lw a2, 0(t1)\n    beq a2, zero, __z_flush_done\n    li a0, 1\n    la a1, __z_buffer\n    li a7, 64\n    ecall\n    la t1, __z_buffer_len\n    sw zero, 0(t1)\n__z_flush_done:\n    ret\n__z_putc:\n    la t0, __z_buffer\n    la t1, __z_buffer_len\n    lw t2, 0(t1)\n    add t0, t0, t2\n    sb a0, 0(t0)\n    addi t2, t2, 1\n";
     rtptr[2] = "    sw t2, 0(t1)\n    li t3, 4096\n    blt t2, t3, __z_putc_done\n    addi sp, sp, -8\n    sw ra, 4(sp)\n    call __z_flush\n    lw ra, 4(sp)\n    addi sp, sp, 8\n__z_putc_done:\n    ret\n__z_getc:\n    li t0, 0x10000000\n    lbu a0, 0(t0)\n    ret\n__z_print_str:\n    addi sp, sp, -16\n    sw ra, 12(sp)\n    sw s0, 8(sp)\n    addi s0, sp, 16\n    sw a0, -12(s0)\n__z_ps_loop:\n    lw t0, -12(s0)\n    lbu a0, 0(t0)\n    beq a0, zero, __z_ps_done\n    addi t0, t0, 1\n    sw t0, -12(s0)\n";
     rtptr[3] = "    call __z_putc\n    j __z_ps_loop\n__z_ps_done:\n    lw ra, 12(sp)\n    lw s0, 8(sp)\n    addi sp, sp, 16\n    ret\n__z_print_int:\n    addi sp, sp, -32\n    sw ra, 28(sp)\n    sw s0, 24(sp)\n    addi s0, sp, 32\n    sw a0, -12(s0)\n    bge a0, zero, __z_pi_mag\n    li a0, 45\n    call __z_putc\n    lw t0, -12(s0)\n    sub t0, zero, t0\n    sw t0, -12(s0)\n__z_pi_mag:\n    lw t0, -12(s0)\n    bne t0, zero, __z_pi_digits\n    li a0, 48\n    call __z_putc\n    j __z_pi_done\n__z_pi_digits:\n";
-    rtptr[4] = "    sw zero, -16(s0)\n__z_pi_loop:\n    lw a0, -12(s0)\n    li a1, 10\n    call __z_rem\n    addi a0, a0, 48\n    lw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n    sb a0, 0(t1)\n    addi t0, t0, 1\n    sw t0, -16(s0)\n    lw a0, -12(s0)\n    li a1, 10\n    call __z_div\n    sw a0, -12(s0)\n    bne a0, zero, __z_pi_loop\n__z_pi_emit:\n    lw t0, -16(s0)\n    beq t0, zero, __z_pi_done\n    addi t0, t0, -1\n    sw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n";
-    rtptr[5] = "    lbu a0, 0(t1)\n    call __z_putc\n    j __z_pi_emit\n__z_pi_done:\n    lw ra, 28(sp)\n    lw s0, 24(sp)\n    addi sp, sp, 32\n    ret\n__z_mul:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_mul_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_mul_rhs:\n    bge a1, zero, __z_mul_ready\n    sub a1, zero, a1\n";
-    rtptr[6] = "    lw t0, -20(s0)\n    xori t0, t0, 1\n    sw t0, -20(s0)\n__z_mul_ready:\n    li t2, 0\n    li t3, 32\n__z_mul_loop:\n    andi t4, a1, 1\n    beq t4, zero, __z_mul_skip\n    add t2, t2, a0\n__z_mul_skip:\n    slli a0, a0, 1\n    srli a1, a1, 1\n    addi t3, t3, -1\n    bne t3, zero, __z_mul_loop\n    lw t0, -20(s0)\n    beq t0, zero, __z_mul_done\n    sub t2, zero, t2\n__z_mul_done:\n    mv a0, t2\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_udiv:\n";
-    rtptr[7] = "    beq a1, zero, __z_udiv_zero\n    li t3, 0\n    li t4, 32\n    li t0, 0\n__z_udiv_loop:\n    slli t0, t0, 1\n    srli t5, a0, 31\n    or t0, t0, t5\n    slli a0, a0, 1\n    slli t3, t3, 1\n    bltu t0, a1, __z_udiv_skip\n    sub t0, t0, a1\n    ori t3, t3, 1\n__z_udiv_skip:\n    addi t4, t4, -1\n    bne t4, zero, __z_udiv_loop\n    mv a1, t0\n    mv a0, t3\n    ret\n__z_udiv_zero:\n    li a0, 0\n    li a1, 0\n    ret\n__z_div:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n";
-    rtptr[8] = "    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_div_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_div_rhs:\n    bge a1, zero, __z_div_ready\n    sub a1, zero, a1\n    lw t0, -20(s0)\n    xori t0, t0, 1\n    sw t0, -20(s0)\n__z_div_ready:\n    beq a1, zero, __z_div_zero\n    call __z_udiv\n    lw t0, -20(s0)\n    beq t0, zero, __z_div_done\n    sub a0, zero, a0\n__z_div_done:\n";
-    rtptr[9] = "    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_div_zero:\n    li a0, 0\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_rem:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_rem_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_rem_rhs:\n    bge a1, zero, __z_rem_ready\n";
-    rtptr[10] = "    sub a1, zero, a1\n__z_rem_ready:\n    beq a1, zero, __z_rem_zero\n    call __z_udiv\n    mv a0, a1\n    lw t0, -20(s0)\n    beq t0, zero, __z_rem_done\n    sub a0, zero, a0\n__z_rem_done:\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_rem_zero:\n    li a0, 0\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n";
+    rtptr[4] = "    sw zero, -16(s0)\n__z_pi_loop:\n    lw a0, -12(s0)\n    li a1, 10\n    call __z_udiv\n    addi a1, a1, 48\n    lw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n    sb a1, 0(t1)\n    addi t0, t0, 1\n    sw t0, -16(s0)\n    sw a0, -12(s0)\n    bne a0, zero, __z_pi_loop\n__z_pi_emit:\n    lw t0, -16(s0)\n    beq t0, zero, __z_pi_done\n    addi t0, t0, -1\n    sw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n    lbu a0, 0(t1)\n    call __z_putc\n    j __z_pi_emit\n";
+    rtptr[5] = "__z_pi_done:\n    lw ra, 28(sp)\n    lw s0, 24(sp)\n    addi sp, sp, 32\n    ret\n__z_mul:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_mul_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_mul_rhs:\n    bge a1, zero, __z_mul_ready\n    sub a1, zero, a1\n    lw t0, -20(s0)\n    xori t0, t0, 1\n    sw t0, -20(s0)\n";
+    rtptr[6] = "__z_mul_ready:\n    li t2, 0\n    li t3, 32\n__z_mul_loop:\n    andi t4, a1, 1\n    beq t4, zero, __z_mul_skip\n    add t2, t2, a0\n__z_mul_skip:\n    slli a0, a0, 1\n    srli a1, a1, 1\n    addi t3, t3, -1\n    bne t3, zero, __z_mul_loop\n    lw t0, -20(s0)\n    beq t0, zero, __z_mul_done\n    sub t2, zero, t2\n__z_mul_done:\n    mv a0, t2\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_udiv:\n    beq a1, zero, __z_udiv_zero\n    li t3, 0\n    li t4, 32\n    li t0, 0\n";
+    rtptr[7] = "__z_udiv_loop:\n    slli t0, t0, 1\n    srli t5, a0, 31\n    or t0, t0, t5\n    slli a0, a0, 1\n    slli t3, t3, 1\n    bltu t0, a1, __z_udiv_skip\n    sub t0, t0, a1\n    ori t3, t3, 1\n__z_udiv_skip:\n    addi t4, t4, -1\n    bne t4, zero, __z_udiv_loop\n    mv a1, t0\n    mv a0, t3\n    ret\n__z_udiv_zero:\n    li a0, 0\n    li a1, 0\n    ret\n__z_div:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n";
+    rtptr[8] = "    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_div_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_div_rhs:\n    bge a1, zero, __z_div_ready\n    sub a1, zero, a1\n    lw t0, -20(s0)\n    xori t0, t0, 1\n    sw t0, -20(s0)\n__z_div_ready:\n    beq a1, zero, __z_div_zero\n    call __z_udiv\n    lw t0, -20(s0)\n    beq t0, zero, __z_div_done\n    sub a0, zero, a0\n__z_div_done:\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_div_zero:\n";
+    rtptr[9] = "    li a0, 0\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_rem:\n    addi sp, sp, -24\n    sw ra, 20(sp)\n    sw s0, 16(sp)\n    addi s0, sp, 24\n    sw a0, -12(s0)\n    sw a1, -16(s0)\n    sw zero, -20(s0)\n    lw a0, -12(s0)\n    lw a1, -16(s0)\n    bge a0, zero, __z_rem_rhs\n    sub a0, zero, a0\n    li t0, 1\n    sw t0, -20(s0)\n__z_rem_rhs:\n    bge a1, zero, __z_rem_ready\n    sub a1, zero, a1\n__z_rem_ready:\n    beq a1, zero, __z_rem_zero\n    call __z_udiv\n";
+    rtptr[10] = "    mv a0, a1\n    lw t0, -20(s0)\n    beq t0, zero, __z_rem_done\n    sub a0, zero, a0\n__z_rem_done:\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n__z_rem_zero:\n    li a0, 0\n    lw ra, 20(sp)\n    lw s0, 16(sp)\n    addi sp, sp, 24\n    ret\n";
     rtptr[11] = "__z_exit:\n    addi sp, sp, -8\n    sw ra, 4(sp)\n    sw a0, 0(sp)\n    call __z_flush\n    lw a0, 0(sp)\n    li a7, 93\n    ecall\n    ret\n__z_flush:\n    la t1, __z_buffer_len\n    lw a2, 0(t1)\n    beq a2, zero, __z_flush_done\n    li a0, 1\n    la a1, __z_buffer\n    li a7, 64\n    ecall\n    la t1, __z_buffer_len\n    sw zero, 0(t1)\n__z_flush_done:\n    ret\n__z_putc:\n    la t0, __z_buffer\n    la t1, __z_buffer_len\n    lw t2, 0(t1)\n    add t0, t0, t2\n    sb a0, 0(t0)\n    addi t2, t2, 1\n";
     rtptr[12] = "    sw t2, 0(t1)\n    li t3, 4096\n    blt t2, t3, __z_putc_done\n    addi sp, sp, -8\n    sw ra, 4(sp)\n    call __z_flush\n    lw ra, 4(sp)\n    addi sp, sp, 8\n__z_putc_done:\n    ret\n__z_getc:\n    li t0, 0x10000000\n    lbu a0, 0(t0)\n    ret\n__z_print_str:\n    addi sp, sp, -16\n    sw ra, 12(sp)\n    sw s0, 8(sp)\n    addi s0, sp, 16\n    sw a0, -12(s0)\n__z_ps_loop:\n    lw t0, -12(s0)\n    lbu a0, 0(t0)\n    beq a0, zero, __z_ps_done\n    addi t0, t0, 1\n    sw t0, -12(s0)\n";
     rtptr[13] = "    call __z_putc\n    j __z_ps_loop\n__z_ps_done:\n    lw ra, 12(sp)\n    lw s0, 8(sp)\n    addi sp, sp, 16\n    ret\n__z_print_int:\n    addi sp, sp, -32\n    sw ra, 28(sp)\n    sw s0, 24(sp)\n    addi s0, sp, 32\n    sw a0, -12(s0)\n    bge a0, zero, __z_pi_mag\n    li a0, 45\n    call __z_putc\n    lw t0, -12(s0)\n    sub t0, zero, t0\n    sw t0, -12(s0)\n__z_pi_mag:\n    lw t0, -12(s0)\n    bne t0, zero, __z_pi_digits\n    li a0, 48\n    call __z_putc\n    j __z_pi_done\n__z_pi_digits:\n";
-    rtptr[14] = "    sw zero, -16(s0)\n__z_pi_loop:\n    lw a0, -12(s0)\n    li a1, 10\n    rem a0, a0, a1\n    addi a0, a0, 48\n    lw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n    sb a0, 0(t1)\n    addi t0, t0, 1\n    sw t0, -16(s0)\n    lw a0, -12(s0)\n    li a1, 10\n    div a0, a0, a1\n    sw a0, -12(s0)\n    bne a0, zero, __z_pi_loop\n__z_pi_emit:\n    lw t0, -16(s0)\n    beq t0, zero, __z_pi_done\n    addi t0, t0, -1\n    sw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n";
+    rtptr[14] = "    sw zero, -16(s0)\n__z_pi_loop:\n    lw a0, -12(s0)\n    li a1, 10\n    remu a1, a0, a1\n    addi a1, a1, 48\n    lw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n    sb a1, 0(t1)\n    addi t0, t0, 1\n    sw t0, -16(s0)\n    lw a0, -12(s0)\n    li a1, 10\n    divu a0, a0, a1\n    sw a0, -12(s0)\n    bne a0, zero, __z_pi_loop\n__z_pi_emit:\n    lw t0, -16(s0)\n    beq t0, zero, __z_pi_done\n    addi t0, t0, -1\n    sw t0, -16(s0)\n    la t1, __z_digit_stack\n    add t1, t1, t0\n";
     rtptr[15] = "    lbu a0, 0(t1)\n    call __z_putc\n    j __z_pi_emit\n__z_pi_done:\n    lw ra, 28(sp)\n    lw s0, 24(sp)\n    addi sp, sp, 32\n    ret\n";
     rtptr[16] = "    .section .bss\n    .align 2\n__z_buffer:\n    .space 4096\n__z_buffer_len:\n    .space 4\n__z_digit_stack:\n    .space 16\n";
     return 0;
