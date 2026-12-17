@@ -48,6 +48,12 @@ set ZLANG_EMULATOR=tools\rv32sim.py          # cmd
 export ZLANG_EMULATOR=tools/rv32sim.py       # sh
 ```
 
+注意：`tools/rv32sim.py` 是纯 Python 模拟器，跑前端和普通程序没问题，但自举测试步数很大，会非常慢。本地若有原生 C 版 `rv32emu.exe`，建议优先设置 `ZLANG_EMULATOR` 指向它，例如：
+
+```
+set ZLANG_EMULATOR=D:\Code\RISC-V-Emu\build\rv32emu.exe
+```
+
 ## 架构
 
 ```
