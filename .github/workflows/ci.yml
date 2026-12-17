@@ -32,6 +32,7 @@ jobs:
       - name: build emulator
         run: |
           git clone --depth 1 https://github.com/doujiaozh/RISC-V-Emu.git emu
+          python3 -c "import pathlib,re; p=pathlib.Path('emu/tests/link.ld'); s=p.read_text(); s=s if '__bss_start' in s else (re.sub(r'(\.bss\b[^{]*\{[^}]*)(\})', r'\1\n    __bss_end = .;\n\2', re.sub(r'(\.bss\b[^{]*\{)', r'\1\n    __bss_start = .;', s, count=1), count=1) if '.bss' in s else s.replace('SECTIONS {', 'SECTIONS {\n  .bss : { __bss_start = .; *(.bss*) *(COMMON) __bss_end = .; }', 1)); p.write_text(s)"
           make -C emu
       - name: verify emulator in interpreter and jit modes
         run: |
