@@ -41,3 +41,7 @@ jobs:
         env:
           ZLANG_EMULATOR: ${{ github.workspace }}/emu/build/rv32emu
         run: python test_zlang.py -v
+      - name: bootstrap sha256 report
+        env:
+          ZLANG_EMULATOR: ${{ github.workspace }}/emu/build/rv32emu
+        run: python tools/bootstrap_report.py

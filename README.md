@@ -277,3 +277,13 @@ python test_zlang.py
 ## 许可
 
 MIT
+
+## 自举固定点与 SHA-256 报告
+
+运行：
+
+    python tools/bootstrap_report.py
+
+脚本会执行 stage1 -> 自编译 stage2 -> stage2 编译 `fib.z` 的完整固定点验证，并输出每个阶段汇编/二进制的 SHA-256、字节大小以及比较结果。报告同时写入 `build/bootstrap_report/report.json`。
+
+CI 会在主测试之后运行该脚本，用于记录固定点哈希；任一阶段不一致时返回非零退出码。
