@@ -287,3 +287,13 @@ MIT
 脚本会执行 stage1 -> 自编译 stage2 -> stage2 编译 `fib.z` 的完整固定点验证，并输出每个阶段汇编/二进制的 SHA-256、字节大小以及比较结果。报告同时写入 `build/bootstrap_report/report.json`。
 
 CI 会在主测试之后运行该脚本，用于记录固定点哈希；任一阶段不一致时返回非零退出码。
+
+## Z Universe
+
+- [Z-OS](https://github.com/doujiaozh/Z-OS) — from-scratch x86_64 64-bit OS
+- [Z-Lang](https://github.com/doujiaozh/Z-Lang) — self-hosting compiler
+- [GhostGPU](https://github.com/doujiaozh/GhostGPU) — pure Verilog RTL GPU
+- [RISC-V-Emu](https://github.com/doujiaozh/RISC-V-Emu) — RV32 interpreter + JIT emulator
+- [gpu-portability-kit](https://github.com/doujiaozh/gpu-portability-kit) — GPU portability scanner with SARIF
+- [win-disk-reclaim](https://github.com/doujiaozh/win-disk-reclaim) — whitelist disk scanner
+
