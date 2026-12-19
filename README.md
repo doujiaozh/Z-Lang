@@ -1,5 +1,14 @@
 # Z-Lang
 
+![Z-Lang banner](docs/assets/banner.svg)
+
+[![CI](https://github.com/doujiaozh/Z-Lang/actions/workflows/ci.yml/badge.svg)](https://github.com/doujiaozh/Z-Lang/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Tests](https://img.shields.io/badge/tests-63%20passed-brightgreen.svg)](test_zlang.py)
+[![Bootstrap](https://img.shields.io/badge/bootstrap-SHA256%20fixed%20point-blue.svg)](tools/bootstrap_report.py)
+
+
+
 面向 RISC-V RV32I 的自举编程语言。编译器自己就是这门语言写的，并且能把自己编译成
 逐字节相同的输出。
 
@@ -288,6 +297,24 @@ MIT
 
 CI 会在主测试之后运行该脚本，用于记录固定点哈希；任一阶段不一致时返回非零退出码。
 
+
+## Fixed-point bootstrap proof
+
+Stage 1 and Stage 2 produce identical assembly and binary SHA-256:
+
+| Artifact | SHA-256 | Bytes |
+| --- | --- | --- |
+| Assembly (both stages) | `f4357bd6a3a5b63a7f21951dfb6fdd2d7feef8d9fa4da4d485cc771841ef5913` | 334810 |
+| Binary (both stages) | `1ed365588f83d73d729d9b762a509e1de8d179dc7292cd5379fe3fc184028f8d` | 84316 |
+
+![Z-Lang bootstrap proof](docs/assets/zlang-bootstrap-proof.png)
+
+Reproduce:
+
+```bash
+python tools/bootstrap_report.py
+```
+
 ## Z Universe
 
 - [Z-OS](https://github.com/doujiaozh/Z-OS) — from-scratch x86_64 64-bit OS
@@ -296,4 +323,3 @@ CI 会在主测试之后运行该脚本，用于记录固定点哈希；任一�
 - [RISC-V-Emu](https://github.com/doujiaozh/RISC-V-Emu) — RV32 interpreter + JIT emulator
 - [gpu-portability-kit](https://github.com/doujiaozh/gpu-portability-kit) — GPU portability scanner with SARIF
 - [win-disk-reclaim](https://github.com/doujiaozh/win-disk-reclaim) — whitelist disk scanner
-
