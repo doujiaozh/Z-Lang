@@ -298,6 +298,8 @@ MIT
 CI 会在主测试之后运行该脚本，用于记录固定点哈希；任一阶段不一致时返回非零退出码。
 
 
+**视频演示**：[B站：从零写一个能自己编译自己的编译器](https://www.bilibili.com/video/BV1zGUzz7EVz)
+
 ## Fixed-point bootstrap proof
 
 Stage 1 and Stage 2 produce identical assembly and binary SHA-256:
